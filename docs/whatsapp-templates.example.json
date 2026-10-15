@@ -1,0 +1,50 @@
+{
+  "auth_otp": {
+    "name": "REPLACE_WITH_APPROVED_AUTH_OTP",
+    "language": "en"
+  },
+  "registration": {
+    "name": "REPLACE_WITH_APPROVED_REGISTRATION",
+    "language": "en"
+  },
+  "appointment_booked": {
+    "name": "REPLACE_WITH_APPROVED_APPOINTMENT_BOOKED",
+    "language": "en"
+  },
+  "token_issued": {
+    "name": "REPLACE_WITH_APPROVED_TOKEN_ISSUED",
+    "language": "en"
+  },
+  "queue_reminder": {
+    "name": "REPLACE_WITH_APPROVED_QUEUE_REMINDER",
+    "language": "en"
+  },
+  "token_called": {
+    "name": "REPLACE_WITH_APPROVED_TOKEN_CALLED",
+    "language": "en"
+  },
+  "payment_confirmed": {
+    "name": "REPLACE_WITH_APPROVED_PAYMENT_CONFIRMED",
+    "language": "en"
+  },
+  "refund_confirmed": {
+    "name": "REPLACE_WITH_APPROVED_REFUND_CONFIRMED",
+    "language": "en"
+  },
+  "payment_rejected": {
+    "name": "REPLACE_WITH_APPROVED_PAYMENT_REJECTED",
+    "language": "en"
+  },
+  "lab_booked": {
+    "name": "REPLACE_WITH_APPROVED_LAB_BOOKED",
+    "language": "en"
+  },
+  "report_ready": {
+    "name": "REPLACE_WITH_APPROVED_REPORT_READY",
+    "language": "en"
+  },
+  "order_update": {
+    "name": "REPLACE_WITH_APPROVED_ORDER_UPDATE",
+    "language": "en"
+  }
+}

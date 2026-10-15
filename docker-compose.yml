@@ -1,0 +1,43 @@
+# LOCAL development only. Production uses DigitalOcean Managed PostgreSQL with TLS.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: mahaveer
+      POSTGRES_USER: mahaveer
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Choose a unique local database password}
+      TZ: Asia/Kolkata
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - clinic_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mahaveer -d mahaveer"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+  backend:
+    build: .
+    env_file: .env
+    environment:
+      NODE_ENV: development
+      DB_SSL: "false"
+      DATABASE_URL: postgresql://mahaveer:${POSTGRES_PASSWORD}@db:5432/mahaveer
+    ports:
+      - "127.0.0.1:4000:4000"
+    depends_on:
+      db:
+        condition: service_healthy
+  worker:
+    build: .
+    command: ["node", "src/worker.js"]
+    env_file: .env
+    environment:
+      NODE_ENV: development
+      DB_SSL: "false"
+      DATABASE_URL: postgresql://mahaveer:${POSTGRES_PASSWORD}@db:5432/mahaveer
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  clinic_postgres:

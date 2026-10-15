@@ -1,0 +1,968 @@
+[
+  {
+    "code": "appointment_booked",
+    "category": "appointments",
+    "title": "Appointment registered",
+    "message": "A new appointment is awaiting payment.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "doctor",
+      "physio"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "appointment_paid",
+    "category": "appointments",
+    "title": "Appointment payment confirmed",
+    "message": "Payment is complete; the daily token can be issued.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "doctor",
+      "physio"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "appointment_cancelled",
+    "category": "appointments",
+    "title": "Appointment cancelled",
+    "message": "A cancelled appointment has released its time slot.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "doctor",
+      "physio"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "appointment_no_show",
+    "category": "appointments",
+    "title": "Patient did not attend",
+    "message": "Reception marked a visit as a no-show.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "doctor",
+      "physio"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "appointment_arrived",
+    "category": "appointments",
+    "title": "Patient checked in",
+    "message": "The patient is ready for their consultation.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "doctor",
+      "physio"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "appointment_completed",
+    "category": "appointments",
+    "title": "Consultation completed",
+    "message": "Signed consultation notes are available.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "doctor",
+      "physio"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "appointment_expired",
+    "category": "appointments",
+    "title": "Unpaid booking expired",
+    "message": "The payment hold expired and the time slot was released.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "doctor",
+      "physio"
+    ],
+    "severity": "warning"
+  },
+  {
+    "code": "slot_added",
+    "category": "appointments",
+    "title": "Doctor availability published",
+    "message": "New appointment times are available to patients.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "doctor",
+      "physio"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "slot_blocked",
+    "category": "appointments",
+    "title": "Doctor availability changed",
+    "message": "A doctor time slot was blocked.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "doctor",
+      "physio"
+    ],
+    "severity": "warning"
+  },
+  {
+    "code": "fee_changed",
+    "category": "appointments",
+    "title": "Consultation fee updated",
+    "message": "The new fee applies to new bookings; existing bills retain their original amount.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "doctor",
+      "physio"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "token_issued",
+    "category": "queue",
+    "title": "Daily token issued",
+    "message": "A paid visit has joined the daily queue.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "doctor",
+      "physio"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "token_called",
+    "category": "queue",
+    "title": "Patient token called",
+    "message": "The doctor or reception called the next patient.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "doctor",
+      "physio"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "token_serving",
+    "category": "queue",
+    "title": "Consultation started",
+    "message": "The assigned clinician has started the consultation.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "doctor",
+      "physio"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "token_done",
+    "category": "queue",
+    "title": "Token completed",
+    "message": "The visit is complete and queue estimates have been updated.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "doctor",
+      "physio"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "token_skipped",
+    "category": "queue",
+    "title": "Token skipped",
+    "message": "The patient was not ready when called.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "doctor",
+      "physio"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "token_cancelled",
+    "category": "queue",
+    "title": "Token cancelled",
+    "message": "This token will not be reused today.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "doctor",
+      "physio"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "queue_reminder",
+    "category": "queue",
+    "title": "Patient reminder queued",
+    "message": "The patient is nearing their turn.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "doctor",
+      "physio"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "queue_delay",
+    "category": "queue",
+    "title": "Queue delay",
+    "message": "Review the waiting time and notify affected patients.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "doctor",
+      "physio"
+    ],
+    "severity": "warning"
+  },
+  {
+    "code": "invoice_created",
+    "category": "payments",
+    "title": "New invoice",
+    "message": "A bill has been created for a service.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "accountant"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "payment_received",
+    "category": "payments",
+    "title": "Payment recorded",
+    "message": "An authorized staff member confirmed a payment.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "accountant"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "payment_submitted",
+    "category": "payments",
+    "title": "UPI payment needs verification",
+    "message": "A patient submitted a transaction reference. Verify settlement before approval.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "accountant"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "payment_rejected",
+    "category": "payments",
+    "title": "Payment reference rejected",
+    "message": "Reception rejected a submitted payment reference.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "accountant"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "refund_recorded",
+    "category": "payments",
+    "title": "Refund recorded",
+    "message": "A refund was added to the payment ledger.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "accountant"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "invoice_overdue",
+    "category": "payments",
+    "title": "Outstanding patient payment",
+    "message": "A patient invoice still has an unpaid balance.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "accountant"
+    ],
+    "severity": "warning"
+  },
+  {
+    "code": "payment_duplicate",
+    "category": "payments",
+    "title": "Duplicate payment prevented",
+    "message": "A reused payment reference was rejected.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "accountant"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "webhook_failed",
+    "category": "payments",
+    "title": "Payment webhook rejected",
+    "message": "Provider signature or payment details did not match.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "accountant"
+    ],
+    "severity": "warning"
+  },
+  {
+    "code": "expense_recorded",
+    "category": "payments",
+    "title": "Clinic expense recorded",
+    "message": "A miscellaneous clinic expense was recorded.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "accountant"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "refreshment_sold",
+    "category": "payments",
+    "title": "Refreshment sale recorded",
+    "message": "A paid refreshment sale reduced available stock.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "accountant"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "lab_order_created",
+    "category": "lab",
+    "title": "Lab order registered",
+    "message": "A laboratory order and its bill are ready.",
+    "audience": [
+      "owner",
+      "lab",
+      "lab_manager"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "sample_collected",
+    "category": "lab",
+    "title": "Sample collected",
+    "message": "Sample collection has been recorded.",
+    "audience": [
+      "owner",
+      "lab",
+      "lab_manager"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "sample_processing",
+    "category": "lab",
+    "title": "Testing in progress",
+    "message": "The laboratory started testing the sample.",
+    "audience": [
+      "owner",
+      "lab",
+      "lab_manager"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "lab_review",
+    "category": "lab",
+    "title": "Report needs review",
+    "message": "A second authorized reviewer must verify the results.",
+    "audience": [
+      "owner",
+      "lab",
+      "lab_manager"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "lab_released",
+    "category": "lab",
+    "title": "Paid report released",
+    "message": "The reviewed report is available in the patient portal.",
+    "audience": [
+      "owner",
+      "lab",
+      "lab_manager"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "lab_critical",
+    "category": "lab",
+    "title": "Critical result flagged",
+    "message": "A clinician should promptly review the flagged laboratory result.",
+    "audience": [
+      "owner",
+      "lab",
+      "lab_manager"
+    ],
+    "severity": "critical"
+  },
+  {
+    "code": "lab_release_blocked",
+    "category": "lab",
+    "title": "Report release blocked",
+    "message": "Payment or reviewer requirements have not been satisfied.",
+    "audience": [
+      "owner",
+      "lab",
+      "lab_manager"
+    ],
+    "severity": "warning"
+  },
+  {
+    "code": "lab_partner_added",
+    "category": "lab",
+    "title": "Lab partner added",
+    "message": "A new laboratory exchange partner is active.",
+    "audience": [
+      "owner",
+      "lab",
+      "lab_manager"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "sample_received",
+    "category": "lab",
+    "title": "Partner sample received",
+    "message": "An incoming partner sample entered the tracking ledger.",
+    "audience": [
+      "owner",
+      "lab",
+      "lab_manager"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "sample_dispatched",
+    "category": "lab",
+    "title": "Sample sent to partner",
+    "message": "An outgoing laboratory sample was dispatched.",
+    "audience": [
+      "owner",
+      "lab",
+      "lab_manager"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "home_collection_booked",
+    "category": "lab",
+    "title": "Home collection booked",
+    "message": "A patient reserved an available sample collection window.",
+    "audience": [
+      "owner",
+      "lab",
+      "lab_manager"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "collection_schedule_added",
+    "category": "lab",
+    "title": "Collection availability added",
+    "message": "New home collection capacity has been published.",
+    "audience": [
+      "owner",
+      "lab",
+      "lab_manager"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "pharmacy_order_created",
+    "category": "pharmacy",
+    "title": "Pharmacy order requested",
+    "message": "Review the order, stock and prescription before acceptance.",
+    "audience": [
+      "owner",
+      "pharmacy",
+      "inventory"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "pharmacy_order_accepted",
+    "category": "pharmacy",
+    "title": "Pharmacy order accepted",
+    "message": "Stock was allocated and an invoice created.",
+    "audience": [
+      "owner",
+      "pharmacy",
+      "inventory"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "pharmacy_order_rejected",
+    "category": "pharmacy",
+    "title": "Pharmacy order rejected",
+    "message": "The patient was informed why the order could not be accepted.",
+    "audience": [
+      "owner",
+      "pharmacy",
+      "inventory"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "pharmacy_packing",
+    "category": "pharmacy",
+    "title": "Order is being packed",
+    "message": "A paid order is being prepared.",
+    "audience": [
+      "owner",
+      "pharmacy",
+      "inventory"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "pharmacy_dispatched",
+    "category": "pharmacy",
+    "title": "Order out for delivery",
+    "message": "The order was handed over for delivery.",
+    "audience": [
+      "owner",
+      "pharmacy",
+      "inventory"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "pharmacy_delivered",
+    "category": "pharmacy",
+    "title": "Order delivered",
+    "message": "Delivery completion was recorded.",
+    "audience": [
+      "owner",
+      "pharmacy",
+      "inventory"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "pharmacy_pickup",
+    "category": "pharmacy",
+    "title": "Order ready for pickup",
+    "message": "The paid order is ready for collection.",
+    "audience": [
+      "owner",
+      "pharmacy",
+      "inventory"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "pharmacy_collected",
+    "category": "pharmacy",
+    "title": "Order collected",
+    "message": "The patient collected their pharmacy order.",
+    "audience": [
+      "owner",
+      "pharmacy",
+      "inventory"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "stock_low",
+    "category": "pharmacy",
+    "title": "Low stock",
+    "message": "Sellable stock is at or below the reorder level.",
+    "audience": [
+      "owner",
+      "pharmacy",
+      "inventory"
+    ],
+    "severity": "warning"
+  },
+  {
+    "code": "stock_empty",
+    "category": "pharmacy",
+    "title": "Medicine out of stock",
+    "message": "No unexpired stock remains.",
+    "audience": [
+      "owner",
+      "pharmacy",
+      "inventory"
+    ],
+    "severity": "warning"
+  },
+  {
+    "code": "stock_expiring",
+    "category": "pharmacy",
+    "title": "Medicine expires within 30 days",
+    "message": "Review this batch before its expiry date.",
+    "audience": [
+      "owner",
+      "pharmacy",
+      "inventory"
+    ],
+    "severity": "warning"
+  },
+  {
+    "code": "stock_expiry_7",
+    "category": "pharmacy",
+    "title": "Medicine expires within 7 days",
+    "message": "Prioritize this batch for review or return.",
+    "audience": [
+      "owner",
+      "pharmacy",
+      "inventory"
+    ],
+    "severity": "warning"
+  },
+  {
+    "code": "stock_expiry_1",
+    "category": "pharmacy",
+    "title": "Medicine expires tomorrow",
+    "message": "Remove the batch from future dispensing plans.",
+    "audience": [
+      "owner",
+      "pharmacy",
+      "inventory"
+    ],
+    "severity": "warning"
+  },
+  {
+    "code": "stock_expired",
+    "category": "pharmacy",
+    "title": "Expired stock",
+    "message": "Expired medicine cannot be dispensed.",
+    "audience": [
+      "owner",
+      "pharmacy",
+      "inventory"
+    ],
+    "severity": "critical"
+  },
+  {
+    "code": "purchase_received",
+    "category": "pharmacy",
+    "title": "Supplier bill and stock received",
+    "message": "Stock was added against a verified supplier bill.",
+    "audience": [
+      "owner",
+      "pharmacy",
+      "inventory"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "supplier_due",
+    "category": "pharmacy",
+    "title": "Supplier payment due",
+    "message": "An unpaid supplier bill has reached its due date.",
+    "audience": [
+      "owner",
+      "pharmacy",
+      "inventory"
+    ],
+    "severity": "warning"
+  },
+  {
+    "code": "supplier_paid",
+    "category": "pharmacy",
+    "title": "Supplier payment recorded",
+    "message": "The payment reduced the outstanding supplier balance.",
+    "audience": [
+      "owner",
+      "pharmacy",
+      "inventory"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "stock_adjusted",
+    "category": "pharmacy",
+    "title": "Stock adjustment recorded",
+    "message": "An authorized stock correction was recorded.",
+    "audience": [
+      "owner",
+      "pharmacy",
+      "inventory"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "doctor_discount",
+    "category": "pharmacy",
+    "title": "Doctor buyer discount applied",
+    "message": "The configured discount was applied to a verified doctor buyer.",
+    "audience": [
+      "owner",
+      "pharmacy",
+      "inventory"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "prescription_created",
+    "category": "pharmacy",
+    "title": "Prescription recorded",
+    "message": "A clinician added a medicine prescription.",
+    "audience": [
+      "owner",
+      "pharmacy",
+      "inventory"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "patient_registered",
+    "category": "clinical",
+    "title": "Patient registered",
+    "message": "A patient record was created with consent.",
+    "audience": [
+      "owner",
+      "doctor",
+      "physio"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "patient_updated",
+    "category": "clinical",
+    "title": "Patient details updated",
+    "message": "Registration details have changed.",
+    "audience": [
+      "owner",
+      "doctor",
+      "physio"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "encounter_signed",
+    "category": "clinical",
+    "title": "Consultation notes signed",
+    "message": "The signed clinical record is locked from editing.",
+    "audience": [
+      "owner",
+      "doctor",
+      "physio"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "referral_created",
+    "category": "clinical",
+    "title": "Clinical referral recorded",
+    "message": "A doctor referred a patient to another service.",
+    "audience": [
+      "owner",
+      "doctor",
+      "physio"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "rehab_created",
+    "category": "clinical",
+    "title": "Physiotherapy plan created",
+    "message": "A new treatment plan has been recorded.",
+    "audience": [
+      "owner",
+      "doctor",
+      "physio"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "rehab_session",
+    "category": "clinical",
+    "title": "Physiotherapy session recorded",
+    "message": "A completed session and its charge were recorded.",
+    "audience": [
+      "owner",
+      "doctor",
+      "physio"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "rehab_completed",
+    "category": "clinical",
+    "title": "Physiotherapy plan completed",
+    "message": "All planned sessions have been completed.",
+    "audience": [
+      "owner",
+      "doctor",
+      "physio"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "follow_up_due",
+    "category": "clinical",
+    "title": "Follow-up due",
+    "message": "A recorded clinical follow-up date is due.",
+    "audience": [
+      "owner",
+      "doctor",
+      "physio"
+    ],
+    "severity": "warning"
+  },
+  {
+    "code": "user_created",
+    "category": "operations",
+    "title": "Staff account created",
+    "message": "The account must change its temporary password.",
+    "audience": [
+      "owner"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "user_changed",
+    "category": "operations",
+    "title": "Staff access changed",
+    "message": "Existing sessions were revoked after an access change.",
+    "audience": [
+      "owner"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "password_changed",
+    "category": "operations",
+    "title": "Password changed",
+    "message": "Other sessions were signed out.",
+    "audience": [
+      "owner"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "settings_updated",
+    "category": "operations",
+    "title": "Clinic settings changed",
+    "message": "Shared clinic settings were updated.",
+    "audience": [
+      "owner"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "notification_failed",
+    "category": "operations",
+    "title": "WhatsApp delivery failed",
+    "message": "Check the notification log and approved template configuration.",
+    "audience": [
+      "owner"
+    ],
+    "severity": "warning"
+  },
+  {
+    "code": "notification_blocked",
+    "category": "operations",
+    "title": "WhatsApp is not configured",
+    "message": "Messages remain unsent until server credentials and templates are configured.",
+    "audience": [
+      "owner"
+    ],
+    "severity": "warning"
+  },
+  {
+    "code": "consent_revoked",
+    "category": "operations",
+    "title": "WhatsApp consent withdrawn",
+    "message": "Future optional WhatsApp updates have been disabled.",
+    "audience": [
+      "owner"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "data_exported",
+    "category": "operations",
+    "title": "Data export recorded",
+    "message": "An authorized export was added to the audit trail.",
+    "audience": [
+      "owner"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "login_recorded",
+    "category": "operations",
+    "title": "Staff sign-in recorded",
+    "message": "An account successfully signed in.",
+    "audience": [
+      "owner"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "document_uploaded",
+    "category": "operations",
+    "title": "Private document uploaded",
+    "message": "A document was stored behind authenticated access.",
+    "audience": [
+      "owner"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "catalog_updated",
+    "category": "operations",
+    "title": "Service catalog updated",
+    "message": "Published services or products have changed.",
+    "audience": [
+      "owner"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "service_request",
+    "category": "operations",
+    "title": "Patient enquiry received",
+    "message": "Reception has a new service enquiry.",
+    "audience": [
+      "owner"
+    ],
+    "severity": "info"
+  },
+  {
+    "code": "refund_review",
+    "category": "payments",
+    "severity": "warning",
+    "title": "Cancelled visit payment review",
+    "message": "A cancelled visit has a received payment. Review any refund with the patient.",
+    "audience": [
+      "owner",
+      "receptionist",
+      "accountant"
+    ]
+  }
+]

@@ -1,0 +1,1044 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import request from "supertest";
+import { readFile, readdir } from "node:fs/promises";
+import { randomUUID, createHmac } from "node:crypto";
+process.env.NODE_ENV = "test";
+process.env.DATABASE_URL = "";
+process.env.PGLITE_PATH = "memory://";
+process.env.AUTH_SECRET = "test-only-secret-".repeat(6);
+process.env.APP_ORIGINS =
+  "http://localhost:5173,http://localhost:5174,http://localhost:5175";
+const { execute, query, transaction, close } = await import("../src/db.js");
+const { hashPassword, hash } = await import("../src/security.js");
+const { app } = await import("../src/app.js");
+const { maintenance, deliverNotifications } = await import("../src/jobs.js");
+const { dayIST } = await import("../src/events.js");
+const origin = "http://localhost:5174",
+  actors = {},
+  f = {};
+const password = "Test-only-password-4f77";
+async function call(who, method, path, body) {
+  let r = (who ? actors[who].agent : request(app))
+    [method]("/api" + path)
+    .set("Origin", origin);
+  if (who) r = r.set("X-CSRF-Token", actors[who].csrf);
+  if (body !== undefined) r = r.send(body);
+  return r;
+}
+function ok(r, status = 200) {
+  assert.equal(r.status, status, JSON.stringify(r.body));
+  return r.body;
+}
+async function makeSlot(day, minute) {
+  const start = new Date(`${day}T09:00:00+05:30`);
+  start.setMinutes(start.getMinutes() + minute);
+  const [s] = await query(
+    "INSERT INTO doctor_slots(doctor_id,starts_at,ends_at) VALUES($1,$2,$3) RETURNING *",
+    [
+      f.doctor.id,
+      start.toISOString(),
+      new Date(+start + 10 * 60000).toISOString(),
+    ],
+  );
+  return s;
+}
+async function book(who, slot) {
+  return ok(
+    await call(
+      who,
+      "post",
+      who.startsWith("patient") ? "/patient/appointments" : "/appointments",
+      who.startsWith("patient")
+        ? { slot_id: Number(slot.id), reason: "Routine visit" }
+        : {
+            slot_id: Number(slot.id),
+            patient_id: Number(f.patient.id),
+            name: f.patient.name,
+            phone: f.patient.phone,
+            date_of_birth: "1990-01-01",
+            gender: "unspecified",
+            reason: "Routine visit",
+            consent: true,
+          },
+    ),
+    201,
+  );
+}
+async function pay(
+  invoice,
+  actor = "owner",
+  amount = 50000,
+  key = randomUUID(),
+) {
+  return call(actor, "post", `/invoices/${invoice}/payments`, {
+    amount_paise: amount,
+    kind: "payment",
+    method: "cash",
+    reference: "",
+    idempotency_key: key,
+  });
+}
+before(async () => {
+  for (const file of (await readdir(new URL("../sql/", import.meta.url)))
+    .filter((f) => /^\d+.*\.sql$/.test(f))
+    .sort())
+    await execute(
+      await readFile(new URL("../sql/" + file, import.meta.url), "utf8"),
+    );
+  assert.equal((await query("SELECT count(*) AS n FROM patients"))[0].n, 0);
+  for (const role of [
+    "owner",
+    "receptionist",
+    "doctor",
+    "physio",
+    "lab",
+    "lab_manager",
+    "pharmacy",
+    "inventory",
+    "accountant",
+    "patient",
+    "patient2",
+  ]) {
+    const [u] = await query(
+      "INSERT INTO users(name,email,password_hash,role,must_change_password) VALUES($1,$2,$3,$4,false) RETURNING *",
+      [
+        "Test " + role,
+        role + "@example.test",
+        hashPassword(password),
+        role === "patient2" ? "patient" : role,
+      ],
+    );
+    actors[role] = { user: u, agent: request.agent(app) };
+  }
+  const [p] = await query(
+    "INSERT INTO patients(name,phone,date_of_birth,gender,consent_at,user_id,whatsapp_consent,phone_verified_at) VALUES('Test patient','919111111111','1990-01-01','unspecified',now(),$1,true,now()) RETURNING *",
+    [actors.patient.user.id],
+  );
+  f.patient = p;
+  const [p2] = await query(
+    "INSERT INTO patients(name,phone,date_of_birth,gender,consent_at,user_id) VALUES('Other patient','919222222222','1991-01-01','unspecified',now(),$1) RETURNING *",
+    [actors.patient2.user.id],
+  );
+  f.patient2 = p2;
+  for (const role of Object.keys(actors)) {
+    const path = role.startsWith("patient")
+      ? "/patient/auth/login"
+      : "/auth/login";
+    const r = ok(
+      await call(null, "post", path, {
+        email: role + "@example.test",
+        password,
+      }),
+    );
+    const login = ok(
+      await actors[role].agent
+        .post("/api" + path)
+        .set("Origin", origin)
+        .send({ email: role + "@example.test", password }),
+    );
+    actors[role].csrf = login.csrfToken;
+  }
+  [f.doctor] = await query(
+    "INSERT INTO doctors(name,qualification,specialization,consultation_fee_paise,user_id,can_edit_fee) VALUES('Test clinician','Test qualification','General medicine',50000,$1,true) RETURNING *",
+    [actors.doctor.user.id],
+  );
+  f.day = dayIST(new Date(Date.now() + 86400000));
+  f.nextDay = dayIST(new Date(Date.now() + 2 * 86400000));
+  [f.test] = await query(
+    "INSERT INTO lab_tests(code,name,sample_type,price_paise,home_collection) VALUES('T-ONE','Test analyte','Blood',10000,true) RETURNING *",
+  );
+  [f.item] = await query(
+    "INSERT INTO inventory_items(sku,name,kind,selling_price_paise,reorder_level,home_delivery) VALUES('T-MED','Test medicine','medicine',2000,5,true) RETURNING *",
+  );
+  [f.supplier] = await query(
+    "INSERT INTO suppliers(name) VALUES('Test supplier') RETURNING *",
+  );
+});
+after(close);
+test("public catalog is dynamic and contains no private doctor links or fake records", async () => {
+  const c = ok(await call(null, "get", "/public/catalog"));
+  assert.equal(c.doctors.length, 1);
+  assert.equal(c.doctors[0].user_id, undefined);
+  assert.equal(c.settings.doctor_discount_bps, undefined);
+  assert.equal(c.settings.AUTH_SECRET, undefined);
+  assert.equal(
+    (await query("SELECT count(*) AS n FROM alert_definitions"))[0].n,
+    81,
+  );
+});
+test("authentication, role checks, CSRF and origin restrictions reject unauthorized access", async () => {
+  assert.equal((await call(null, "get", "/patients")).status, 401);
+  assert.equal((await call("pharmacy", "get", "/admin/users")).status, 403);
+  assert.equal((await call("patient", "get", "/admin/analytics")).status, 403);
+  assert.equal(
+    (
+      await actors.owner.agent
+        .post("/api/admin/users")
+        .set("Origin", origin)
+        .send({})
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await actors.owner.agent
+        .post("/api/admin/users")
+        .set("Origin", "https://evil.test")
+        .set("X-CSRF-Token", actors.owner.csrf)
+        .send({})
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await call(null, "get", "/health")).headers["x-content-type-options"],
+    "nosniff",
+  );
+  assert.equal(
+    (await call(null, "get", "/health")).headers["x-powered-by"],
+    undefined,
+  );
+});
+test("online booking and reception share a locked slot, and a bill exists before any token", async () => {
+  const slot = await makeSlot(f.day, 0);
+  const results = await Promise.all([
+    call("patient", "post", "/patient/appointments", {
+      slot_id: Number(slot.id),
+      reason: "Checkup",
+    }),
+    call("receptionist", "post", "/appointments", {
+      slot_id: Number(slot.id),
+      patient_id: Number(f.patient.id),
+      name: f.patient.name,
+      phone: f.patient.phone,
+      date_of_birth: "1990-01-01",
+      gender: "unspecified",
+      reason: "Checkup",
+      consent: true,
+    }),
+  ]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [201, 409]);
+  f.booking = results.find((r) => r.status === 201).body;
+  assert.ok(f.booking.invoice_id);
+  assert.equal((await query("SELECT count(*) AS n FROM queue_tokens"))[0].n, 0);
+  assert.equal(
+    (
+      await call("receptionist", "patch", "/appointments/" + f.booking.id, {
+        status: "confirmed",
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await call("receptionist", "patch", "/appointments/" + f.booking.id, {
+        status: "arrived",
+      })
+    ).status,
+    409,
+  );
+});
+test("partial payments never issue a token; full payment issues exactly one token even on retry", async () => {
+  ok(await pay(f.booking.invoice_id, "owner", 20000), 201);
+  assert.equal((await query("SELECT count(*) AS n FROM queue_tokens"))[0].n, 0);
+  const key = randomUUID();
+  ok(await pay(f.booking.invoice_id, "owner", 30000, key), 201);
+  ok(await pay(f.booking.invoice_id, "owner", 30000, key), 201);
+  const tokens = await query("SELECT * FROM queue_tokens");
+  assert.equal(tokens.length, 1);
+  assert.equal(tokens[0].number, 1);
+  assert.equal(tokens[0].service_date, f.day);
+  assert.equal(
+    (await pay(f.booking.invoice_id, "owner", 30001, key)).status,
+    409,
+  );
+  ok(
+    await call("receptionist", "patch", "/appointments/" + f.booking.id, {
+      status: "arrived",
+    }),
+  );
+});
+test("same-day tokens stay unique and the next visit date starts at one", async () => {
+  const s = await makeSlot(f.day, 20),
+    a = await book("patient", s);
+  ok(await pay(a.invoice_id), 201);
+  const n = await makeSlot(f.nextDay, 0),
+    b = await book("patient", n);
+  ok(await pay(b.invoice_id), 201);
+  const t = await query(
+    "SELECT number,service_date FROM queue_tokens ORDER BY id",
+  );
+  assert.deepEqual(
+    t.map((x) => x.number),
+    [1, 2, 1],
+  );
+  const slots = await Promise.all(
+    [40, 60, 80, 100].map((n) => makeSlot(f.day, n)),
+  );
+  const bookings = [];
+  for (const slot of slots) bookings.push(await book("patient", slot));
+  const r = await Promise.all(bookings.map((a) => pay(a.invoice_id)));
+  r.forEach((x) => ok(x, 201));
+  const nums = (
+    await query("SELECT number FROM queue_tokens WHERE service_date=$1", [
+      f.day,
+    ])
+  ).map((t) => t.number);
+  assert.equal(new Set(nums).size, nums.length);
+});
+test("patients cannot read another patient’s bills, reports, documents or admin data", async () => {
+  assert.equal(
+    (await call("patient2", "get", "/patient/bills/" + f.booking.invoice_id))
+      .status,
+    404,
+  );
+  assert.equal(
+    ok(await call("patient2", "get", "/patient/appointments")).length,
+    0,
+  );
+  assert.equal((await call("patient", "get", "/catalog")).status, 403);
+});
+test("local QR reference remains pending until verified; duplicate references cannot be reused", async () => {
+  const b = await book("patient", await makeSlot(f.day, 120));
+  const p = ok(
+    await call(
+      "patient",
+      "post",
+      `/patient/bills/${b.invoice_id}/submit-payment`,
+      { reference: "UTRTEST12345", amount_paise: 50000 },
+    ),
+    201,
+  );
+  assert.equal(
+    (
+      await query(
+        "SELECT count(*) AS n FROM queue_tokens WHERE invoice_id=$1",
+        [b.invoice_id],
+      )
+    )[0].n,
+    0,
+  );
+  assert.equal(
+    (
+      await call("patient", "post", `/payment-submissions/${p.id}/review`, {
+        approved: true,
+        note: "paid",
+      })
+    ).status,
+    403,
+  );
+  ok(
+    await call("receptionist", "post", `/payment-submissions/${p.id}/review`, {
+      approved: true,
+      note: "Verified settlement in clinic account",
+    }),
+  );
+  assert.equal(
+    (
+      await query(
+        "SELECT count(*) AS n FROM queue_tokens WHERE invoice_id=$1",
+        [b.invoice_id],
+      )
+    )[0].n,
+    1,
+  );
+  assert.equal(
+    (
+      await call(
+        "receptionist",
+        "post",
+        `/payment-submissions/${p.id}/review`,
+        { approved: true, note: "Verified again" },
+      )
+    ).status,
+    409,
+  );
+});
+test("doctor fee permission updates public prices but preserves existing invoice amounts", async () => {
+  ok(
+    await call("doctor", "patch", "/doctors/" + f.doctor.id + "/fee", {
+      consultation_fee_paise: 60000,
+    }),
+  );
+  const c = ok(await call(null, "get", "/public/catalog"));
+  assert.equal(Number(c.doctors[0].consultation_fee_paise), 60000);
+  assert.equal(
+    Number(
+      (
+        await query("SELECT total_paise FROM invoices WHERE id=$1", [
+          f.booking.invoice_id,
+        ])
+      )[0].total_paise,
+    ),
+    50000,
+  );
+  ok(
+    await call("doctor", "patch", "/doctors/" + f.doctor.id + "/fee", {
+      consultation_fee_paise: 50000,
+    }),
+  );
+});
+test("clinical access is scoped; consultation requires signed notes before completion", async () => {
+  ok(
+    await call("doctor", "patch", "/appointments/" + f.booking.id, {
+      status: "in_consultation",
+    }),
+  );
+  assert.equal(
+    (
+      await call("doctor", "patch", "/appointments/" + f.booking.id, {
+        status: "completed",
+      })
+    ).status,
+    409,
+  );
+  f.encounter = ok(
+    await call("doctor", "post", "/encounters", {
+      appointment_id: Number(f.booking.id),
+      complaint: "Recorded test complaint",
+      diagnosis: "Recorded test diagnosis",
+      sign: true,
+    }),
+    201,
+  );
+  ok(
+    await call("doctor", "patch", "/appointments/" + f.booking.id, {
+      status: "completed",
+    }),
+  );
+  assert.equal(
+    (
+      await query("SELECT status FROM queue_tokens WHERE appointment_id=$1", [
+        f.booking.id,
+      ])
+    )[0].status,
+    "done",
+  );
+  assert.equal(
+    (await call("physio", "get", "/encounters/" + f.booking.id)).status,
+    403,
+  );
+});
+test("lab report requires a different reviewer and full payment; patients see no draft results", async () => {
+  f.lab = ok(
+    await call("patient", "post", "/patient/lab-orders", {
+      test_ids: [Number(f.test.id)],
+      collection_mode: "clinic",
+    }),
+    201,
+  );
+  ok(
+    await call("lab", "patch", "/lab-orders/" + f.lab.id, {
+      status: "collected",
+    }),
+  );
+  ok(
+    await call("lab", "patch", "/lab-orders/" + f.lab.id, {
+      status: "processing",
+    }),
+  );
+  const [item] = await query(
+    "SELECT id FROM lab_order_items WHERE order_id=$1",
+    [f.lab.id],
+  );
+  ok(
+    await call("lab", "patch", "/lab-orders/" + f.lab.id, {
+      status: "awaiting_review",
+      results: [
+        {
+          id: Number(item.id),
+          result: "4.2",
+          units: "unit",
+          reference_range: "1–5",
+          flag: "normal",
+        },
+      ],
+    }),
+  );
+  assert.equal(
+    (
+      await call("lab_manager", "patch", "/lab-orders/" + f.lab.id, {
+        status: "released",
+      })
+    ).status,
+    409,
+  );
+  assert.equal(
+    ok(await call("patient", "get", "/patient/reports"))[0].items[0].result,
+    undefined,
+  );
+  ok(await pay(f.lab.invoice_id, "receptionist", 10000), 201);
+  assert.equal(
+    (
+      await call("lab", "patch", "/lab-orders/" + f.lab.id, {
+        status: "released",
+      })
+    ).status,
+    403,
+  );
+  ok(
+    await call("lab_manager", "patch", "/lab-orders/" + f.lab.id, {
+      status: "released",
+    }),
+  );
+  assert.equal(
+    ok(await call("patient", "get", "/patient/reports"))[0].items[0].result,
+    "4.2",
+  );
+});
+test("home collection capacity is locked; unsupported time cannot be booked", async () => {
+  const starts = f.nextDay + "T10:00:00+05:30",
+    ends = f.nextDay + "T11:00:00+05:30";
+  const slot = ok(
+    await call("owner", "post", "/ops/collection-slots", {
+      starts_at: starts,
+      ends_at: ends,
+      capacity: 1,
+    }),
+    201,
+  );
+  const body = {
+    test_ids: [Number(f.test.id)],
+    collection_mode: "home",
+    collection_address: "Test address for collection",
+    collection_slot_id: Number(slot.id),
+  };
+  ok(await call("patient", "post", "/patient/lab-orders", body), 201);
+  assert.equal(
+    (await call("patient2", "post", "/patient/lab-orders", body)).status,
+    409,
+  );
+});
+test("stock cannot be added without a supplier bill; private files reject active formats", async () => {
+  assert.equal(
+    (await call("pharmacy", "post", "/inventory/receive", {})).status,
+    409,
+  );
+  assert.equal(
+    (
+      await call("inventory", "post", "/inventory/adjust", {
+        batch_id: 1,
+        quantity: 5,
+        reason: "add",
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (
+      await call("pharmacy", "post", "/documents", {
+        purpose: "supplier_bill",
+        filename: "bad.svg",
+        data: Buffer.from('<svg onload="evil()"/>').toString("base64"),
+      })
+    ).status,
+    400,
+  );
+  const doc = ok(
+    await call("pharmacy", "post", "/documents", {
+      purpose: "supplier_bill",
+      filename: "supplier.pdf",
+      data: Buffer.from("%PDF-1.4\nTest fixture").toString("base64"),
+    }),
+    201,
+  );
+  f.document = doc;
+  assert.equal(
+    (await call("patient", "get", "/documents/" + doc.id)).status,
+    403,
+  );
+  f.purchase = ok(
+    await call("pharmacy", "post", "/purchases", {
+      supplier_id: Number(f.supplier.id),
+      bill_number: "TEST-BILL-1",
+      bill_date: today(),
+      due_date: today(),
+      document_id: Number(doc.id),
+      lines: [
+        {
+          item_id: Number(f.item.id),
+          batch_no: "BATCH-TEST",
+          expires_on: dayIST(new Date(Date.now() + 10 * 86400000)),
+          quantity: 20,
+          cost_price_paise: 1000,
+          selling_price_paise: 2100,
+        },
+      ],
+    }),
+    201,
+  );
+  assert.equal(
+    Number(ok(await call(null, "get", "/public/medicines"))[0].sellable_stock),
+    20,
+  );
+});
+function today() {
+  return dayIST();
+}
+test("supplier balances reject overpayment and duplicate supplier bills", async () => {
+  const body = {
+    amount_paise: 20001,
+    method: "cash",
+    reference: "",
+    idempotency_key: randomUUID(),
+  };
+  assert.equal(
+    (
+      await call(
+        "owner",
+        "post",
+        "/purchases/" + f.purchase.id + "/payments",
+        body,
+      )
+    ).status,
+    409,
+  );
+  body.amount_paise = 10000;
+  ok(
+    await call(
+      "owner",
+      "post",
+      "/purchases/" + f.purchase.id + "/payments",
+      body,
+    ),
+    201,
+  );
+  ok(
+    await call(
+      "owner",
+      "post",
+      "/purchases/" + f.purchase.id + "/payments",
+      body,
+    ),
+    201,
+  );
+  assert.equal(
+    Number(
+      (
+        await query("SELECT balance_paise FROM purchase_balances WHERE id=$1", [
+          f.purchase.id,
+        ])
+      )[0].balance_paise,
+    ),
+    10000,
+  );
+});
+test("pharmacy cart, wishlist, accepted stock and payment-gated delivery stay connected", async () => {
+  ok(
+    await call("patient", "put", "/patient/wishlist/" + f.item.id, {
+      saved: true,
+    }),
+  );
+  assert.equal(ok(await call("patient", "get", "/patient/wishlist")).length, 1);
+  ok(
+    await call("patient", "put", "/patient/cart/" + f.item.id, { quantity: 2 }),
+  );
+  f.order = ok(
+    await call("patient", "post", "/patient/orders", {
+      delivery_mode: "delivery",
+      delivery_address: "Test complete delivery address",
+      request_key: randomUUID(),
+    }),
+    201,
+  );
+  const accepted = ok(
+    await call("pharmacy", "post", `/pharmacy/orders/${f.order.id}/action`, {
+      action: "accept",
+      note: "Checked items",
+    }),
+  );
+  assert.ok(accepted.invoice_id);
+  assert.equal(
+    Number(
+      (
+        await query("SELECT quantity FROM inventory_batches WHERE item_id=$1", [
+          f.item.id,
+        ])
+      )[0].quantity,
+    ),
+    18,
+  );
+  assert.equal(
+    (
+      await call("pharmacy", "post", `/pharmacy/orders/${f.order.id}/action`, {
+        action: "packing",
+        note: "Prepare parcel",
+      })
+    ).status,
+    409,
+  );
+  ok(await pay(accepted.invoice_id, "pharmacy", 4200), 201);
+  for (const action of ["packing", "out_for_delivery", "delivered"])
+    ok(
+      await call("pharmacy", "post", `/pharmacy/orders/${f.order.id}/action`, {
+        action,
+        note: "Recorded " + action,
+        tracking_reference: "TEST-TRACK",
+      }),
+    );
+  assert.equal(
+    ok(await call("patient", "get", "/patient/orders"))[0].status,
+    "delivered",
+  );
+  assert.equal(ok(await call("patient2", "get", "/patient/orders")).length, 0);
+});
+test("stock expiry and supplier due reminders are idempotent per day", async () => {
+  await maintenance();
+  await maintenance();
+  const codes = await query(
+    "SELECT code,count(*) AS n FROM alerts WHERE code IN ('stock_expiring','supplier_due') GROUP BY code",
+  );
+  assert.ok(codes.some((x) => x.code === "stock_expiring"));
+  assert.ok(codes.every((x) => Number(x.n) === 1));
+});
+test("paid refreshment sales update stock and can be retrieved as walk-in bills", async () => {
+  const item = ok(
+    await call("owner", "post", "/ops/catalog/refreshments", {
+      name: "Test refreshment",
+      price_paise: 1000,
+      stock: 5,
+      active: true,
+      image_url: "",
+    }),
+  );
+  const sale = ok(
+    await call("receptionist", "post", "/refreshments/sales", {
+      items: [{ id: Number(item.id), quantity: 2 }],
+      method: "cash",
+      reference: "",
+      idempotency_key: randomUUID(),
+    }),
+    201,
+  );
+  assert.equal(
+    ok(await call("receptionist", "get", "/invoices/" + sale.id)).invoice
+      .payment_status,
+    "paid",
+  );
+  assert.equal(
+    ok(await call("receptionist", "get", "/refreshments"))[0].stock,
+    3,
+  );
+});
+test("doctor buyer discount is server controlled and tracked separately from referral", async () => {
+  await query("UPDATE clinic_settings SET doctor_discount_bps=1000 WHERE id=1");
+  const inv = ok(
+    await call("pharmacy", "post", "/pharmacy/doctor-sale", {
+      patient_id: Number(f.patient.id),
+      buyer_doctor_id: Number(f.doctor.id),
+      items: [{ item_id: Number(f.item.id), quantity: 1 }],
+    }),
+    201,
+  );
+  assert.equal(Number(inv.discount_paise), 210);
+  assert.equal(
+    Number(
+      (
+        await query("SELECT buyer_doctor_id FROM invoices WHERE id=$1", [
+          inv.id,
+        ])
+      )[0].buyer_doctor_id,
+    ),
+    Number(f.doctor.id),
+  );
+});
+test("reports and dashboards expose actual aggregates for authorized roles only", async () => {
+  const data = ok(await call("owner", "get", "/ops/analytics"));
+  assert.ok(data.sales.length > 0);
+  assert.equal((await call("doctor", "get", "/ops/analytics")).status, 403);
+  const crm = ok(await call("doctor", "get", "/doctor/crm?date=" + f.day));
+  assert.equal(Number(crm.stats.completed), 1);
+  assert.equal(Number(crm.stats.received_paise), 0); // Receipt date differs from scheduled visit date.
+});
+test("WhatsApp jobs remain unsent without credentials; consent revocation cancels pending messages", async () => {
+  assert.ok((await query("SELECT id FROM notification_outbox")).length > 0);
+  await deliverNotifications();
+  assert.equal(
+    (
+      await query(
+        "SELECT count(*) AS n FROM notification_outbox WHERE status='sent'",
+      )
+    )[0].n,
+    0,
+  );
+  ok(
+    await call("patient", "patch", "/patient/profile", {
+      address: "",
+      emergency_contact: "",
+      whatsapp_consent: false,
+    }),
+  );
+  assert.equal(
+    (
+      await query(
+        "SELECT count(*) AS n FROM notification_outbox WHERE patient_id=$1 AND status='pending'",
+        [f.patient.id],
+      )
+    )[0].n,
+    0,
+  );
+});
+test("signed webhook validation rejects forged provider requests", async () => {
+  assert.equal(
+    (
+      await request(app)
+        .post("/api/webhooks/razorpay")
+        .send({ event: "payment.captured" })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await request(app).post("/api/webhooks/whatsapp").send({})).status,
+    403,
+  );
+});
+test("OTP attempt limits and consumed challenges cannot be replayed", async () => {
+  const cid = "a".repeat(64),
+    phone = "919333333333";
+  await query(
+    "INSERT INTO otp_challenges(id,phone,code_hash,expires_at) VALUES($1,$2,$3,now()+interval '5 minutes')",
+    [cid, phone, hash(cid + "123456")],
+  );
+  const body = {
+    name: "New verified patient",
+    phone,
+    date_of_birth: "1995-01-01",
+    gender: "unspecified",
+    email: "new@example.test",
+    password,
+    challenge_id: cid,
+    code: "000000",
+    consent: true,
+    whatsapp_consent: false,
+  };
+  assert.equal(
+    (await call(null, "post", "/patient/auth/register", body)).status,
+    400,
+  );
+  assert.equal(
+    (await query("SELECT attempts FROM otp_challenges WHERE id=$1", [cid]))[0]
+      .attempts,
+    1,
+  );
+  body.code = "123456";
+  ok(await call(null, "post", "/patient/auth/register", body));
+  assert.equal(
+    (await call(null, "post", "/patient/auth/register", body)).status,
+    400,
+  );
+});
+
+test("cancelled and expired unpaid visits are voided and cannot collect payment", async () => {
+  const b = await book("patient", await makeSlot(f.nextDay, 200));
+  ok(
+    await call(
+      "patient",
+      "post",
+      "/patient/appointments/" + b.id + "/cancel",
+      {},
+    ),
+  );
+  const bill = ok(
+    await call("patient", "get", "/patient/bills/" + b.invoice_id),
+  ).invoice;
+  assert.equal(bill.payment_status, "void");
+  assert.equal(Number(bill.balance_paise), 0);
+  assert.equal((await pay(b.invoice_id)).status, 404);
+  const held = await book("patient", await makeSlot(f.nextDay, 210));
+  await query(
+    "UPDATE appointments SET hold_expires_at=now()-interval '1 minute' WHERE id=$1",
+    [held.id],
+  );
+  await maintenance();
+  assert.equal(
+    (
+      await query("SELECT payment_status FROM invoice_balances WHERE id=$1", [
+        held.invoice_id,
+      ])
+    )[0].payment_status,
+    "void",
+  );
+  const partial = await book("patient", await makeSlot(f.nextDay, 220));
+  ok(await pay(partial.invoice_id, "owner", 10000), 201);
+  ok(
+    await call("receptionist", "patch", "/appointments/" + partial.id, {
+      status: "cancelled",
+    }),
+  );
+  assert.equal(
+    (
+      await query(
+        "SELECT count(*) AS n FROM alerts WHERE code='refund_review' AND entity_id=$1",
+        [String(partial.invoice_id)],
+      )
+    )[0].n,
+    1,
+  );
+  ok(
+    await call(
+      "owner",
+      "post",
+      "/invoices/" + partial.invoice_id + "/payments",
+      {
+        amount_paise: 10000,
+        kind: "refund",
+        method: "cash",
+        reference: "",
+        reason: "Cancelled visit refund paid",
+        idempotency_key: randomUUID(),
+      },
+    ),
+    201,
+  );
+  assert.equal(
+    (
+      await query("SELECT payment_status FROM invoice_balances WHERE id=$1", [
+        partial.invoice_id,
+      ])
+    )[0].payment_status,
+    "void",
+  );
+});
+test("partner report attachments remain private until independent review and payment", async () => {
+  const lab = ok(
+    await call("patient", "post", "/patient/lab-orders", {
+      test_ids: [Number(f.test.id)],
+      collection_mode: "clinic",
+    }),
+    201,
+  );
+  const doc = ok(
+    await call("lab", "post", "/documents", {
+      purpose: "lab_attachment",
+      filename: "partner.pdf",
+      patient_id: Number(f.patient.id),
+      data: Buffer.from("%PDF-1.4\nTest attachment").toString("base64"),
+    }),
+    201,
+  );
+  ok(
+    await call("lab", "post", "/lab-orders/" + lab.id + "/report-document", {
+      document_id: Number(doc.id),
+    }),
+  );
+  assert.equal(
+    (await call("patient", "get", "/documents/" + doc.id)).status,
+    403,
+  );
+  assert.equal(
+    (await call("patient2", "get", "/documents/" + doc.id)).status,
+    403,
+  );
+  assert.equal(
+    (
+      await call(
+        "lab",
+        "post",
+        "/lab-orders/" + f.lab.id + "/report-document",
+        { document_id: Number(doc.id) },
+      )
+    ).status,
+    409,
+  );
+  assert.equal(
+    ok(await call("patient", "get", "/patient/reports")).find(
+      (x) => x.id === lab.id,
+    ).report_document_id,
+    null,
+  );
+});
+test("a valid captured payment webhook records once, verifies amount and issues one token", async () => {
+  const b = await book("patient", await makeSlot(f.nextDay, 240));
+  await query(
+    "INSERT INTO payment_provider_orders(provider_order_id,invoice_id,amount_paise) VALUES($1,$2,$3)",
+    ["order_test_only", b.invoice_id, 50000],
+  );
+  process.env.RAZORPAY_WEBHOOK_SECRET = "webhook-test-only";
+  const payload = JSON.stringify({
+    event: "payment.captured",
+    payload: {
+      payment: {
+        entity: {
+          id: "pay_test_only",
+          order_id: "order_test_only",
+          status: "captured",
+          currency: "INR",
+          method: "upi",
+          amount: 50000,
+        },
+      },
+    },
+  });
+  const sign = createHmac("sha256", process.env.RAZORPAY_WEBHOOK_SECRET)
+    .update(payload)
+    .digest("hex");
+  for (let i = 0; i < 2; i++)
+    ok(
+      await request(app)
+        .post("/api/webhooks/razorpay")
+        .set("Content-Type", "application/json")
+        .set("x-razorpay-signature", sign)
+        .send(payload),
+    );
+  assert.equal(
+    (
+      await query(
+        "SELECT count(*) AS n FROM queue_tokens WHERE invoice_id=$1",
+        [b.invoice_id],
+      )
+    )[0].n,
+    1,
+  );
+  assert.equal(
+    (
+      await query("SELECT count(*) AS n FROM payments WHERE invoice_id=$1", [
+        b.invoice_id,
+      ])
+    )[0].n,
+    1,
+  );
+  delete process.env.RAZORPAY_WEBHOOK_SECRET;
+});
+test("WhatsApp authentication request includes the code in both body and copy-code button", async () => {
+  const { sendTemplate } = await import("../src/whatsapp.js");
+  const original = globalThis.fetch;
+  let sent;
+  process.env.WHATSAPP_ACCESS_TOKEN = "test-only";
+  process.env.WHATSAPP_PHONE_NUMBER_ID = "123";
+  process.env.WHATSAPP_API_VERSION = "v99.0";
+  process.env.WHATSAPP_TEMPLATES_JSON = JSON.stringify({
+    auth_otp: { name: "test_only", language: "en" },
+  });
+  globalThis.fetch = async (url, options) => {
+    sent = JSON.parse(options.body);
+    return { ok: true, json: async () => ({ messages: [{ id: "mock-id" }] }) };
+  };
+  try {
+    assert.equal(
+      await sendTemplate("9111111111", "auth_otp", ["123456"]),
+      "mock-id",
+    );
+    assert.equal(sent.to, "919111111111");
+    assert.equal(sent.template.components[0].parameters[0].text, "123456");
+    assert.equal(sent.template.components[1].parameters[0].text, "123456");
+  } finally {
+    globalThis.fetch = original;
+    for (const k of [
+      "WHATSAPP_ACCESS_TOKEN",
+      "WHATSAPP_PHONE_NUMBER_ID",
+      "WHATSAPP_API_VERSION",
+      "WHATSAPP_TEMPLATES_JSON",
+    ])
+      delete process.env[k];
+  }
+});
+test("laboratory lookup supports exact patient identifiers before creating a lab order", async () => {
+  const r = ok(await call("lab", "get", "/patients?q=" + f.patient2.phone));
+  assert.ok(r.rows.some((p) => Number(p.id) === Number(f.patient2.id)));
+});
+
+test('patient sign-in can replace an existing staff session without stale-CSRF failure',async()=>{
+ const r=ok(await actors.inventory.agent.post('/api/patient/auth/login').set('Origin',origin).send({email:'patient@example.test',password}));
+ assert.equal(r.user.role,'patient');
+ assert.equal((await actors.inventory.agent.get('/api/catalog')).status,403);
+});

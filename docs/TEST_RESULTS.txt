@@ -1,0 +1,40 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm.
+
+> mahaveer-clinic-api@2.0.0 test
+> node --test --test-concurrency=1 tests/*.test.js
+
+✔ public catalog is dynamic and contains no private doctor links or fake records (1565.813887ms)
+✔ authentication, role checks, CSRF and origin restrictions reject unauthorized access (15.469026ms)
+✔ online booking and reception share a locked slot, and a bill exists before any token (41.279514ms)
+✔ partial payments never issue a token; full payment issues exactly one token even on retry (46.540237ms)
+✔ same-day tokens stay unique and the next visit date starts at one (165.01972ms)
+✔ patients cannot read another patient’s bills, reports, documents or admin data (11.339936ms)
+✔ local QR reference remains pending until verified; duplicate references cannot be reused (39.401019ms)
+✔ doctor fee permission updates public prices but preserves existing invoice amounts (17.044415ms)
+✔ clinical access is scoped; consultation requires signed notes before completion (35.539011ms)
+✔ lab report requires a different reviewer and full payment; patients see no draft results (64.12901ms)
+✔ home collection capacity is locked; unsupported time cannot be booked (18.51035ms)
+✔ stock cannot be added without a supplier bill; private files reject active formats (28.628868ms)
+✔ supplier balances reject overpayment and duplicate supplier bills (15.343737ms)
+✔ pharmacy cart, wishlist, accepted stock and payment-gated delivery stay connected (71.221557ms)
+✔ stock expiry and supplier due reminders are idempotent per day (15.414743ms)
+✔ paid refreshment sales update stock and can be retrieved as walk-in bills (26.967829ms)
+✔ doctor buyer discount is server controlled and tracked separately from referral (10.357608ms)
+✔ reports and dashboards expose actual aggregates for authorized roles only (22.51962ms)
+✔ WhatsApp jobs remain unsent without credentials; consent revocation cancels pending messages (9.665747ms)
+✔ signed webhook validation rejects forged provider requests (3.40408ms)
+✔ OTP attempt limits and consumed challenges cannot be replayed (47.123853ms)
+✔ cancelled and expired unpaid visits are voided and cannot collect payment (88.53061ms)
+✔ partner report attachments remain private until independent review and payment (32.489895ms)
+✔ a valid captured payment webhook records once, verifies amount and issues one token (24.830495ms)
+✔ WhatsApp authentication request includes the code in both body and copy-code button (0.987446ms)
+✔ laboratory lookup supports exact patient identifiers before creating a lab order (5.427573ms)
+✔ patient sign-in can replace an existing staff session without stale-CSRF failure (40.975958ms)
+ℹ tests 27
+ℹ suites 0
+ℹ pass 27
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4361.828019
