@@ -330,8 +330,8 @@ R.post(
     if (!/^[A-Za-z0-9+/]+={0,2}$/.test(v.data))
       fail(400, "Invalid document encoding.");
     const b = Buffer.from(v.data, "base64");
-    if (!b.length || b.length > 5242880)
-      fail(400, "Files must be smaller than 5 MB.");
+    if (!b.length || b.length > 2097152)
+      fail(400, "Files must be smaller than 2 MB.");
     const mime =
       b.subarray(0, 5).toString() === "%PDF-"
         ? "application/pdf"

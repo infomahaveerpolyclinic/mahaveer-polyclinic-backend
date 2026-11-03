@@ -12,7 +12,8 @@
     "migrate": "node src/migrate.js",
     "bootstrap": "node src/bootstrap.js",
     "test": "node --test --test-concurrency=1 tests/*.test.js",
-    "worker": "node src/worker.js"
+    "worker": "node src/worker.js",
+    "check:env": "node scripts/check-production-env.mjs"
   },
   "dependencies": {
     "cookie-parser": "1.4.7",

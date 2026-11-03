@@ -7,9 +7,30 @@ pg.types.setTypeParser(20, (v) => Number(v));
 // PostgreSQL DATE is a calendar value, never a UTC timestamp.
 pg.types.setTypeParser(1082, (v) => v);
 let pool, embedded;
+function databaseCA() {
+  if (process.env.DB_CA_BASE64) {
+    const encoded = process.env.DB_CA_BASE64.replace(/\s/g, "");
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded))
+      throw new Error("DB_CA_BASE64 is not valid Base64");
+    const cert = Buffer.from(encoded, "base64").toString("utf8");
+    if (!cert.includes("-----BEGIN CERTIFICATE-----"))
+      throw new Error("DB_CA_BASE64 must contain the DigitalOcean CA certificate");
+    return cert;
+  }
+  if (process.env.DB_CA_CERT) {
+    const cert = process.env.DB_CA_CERT.replace(/\\n/g, "\n");
+    if (!cert.includes("-----BEGIN CERTIFICATE-----"))
+      throw new Error("DB_CA_CERT must contain a PEM certificate");
+    return cert;
+  }
+  if (process.env.DB_CA_PATH)
+    return readFileSync(process.env.DB_CA_PATH, "utf8");
+  return undefined;
+}
 if (process.env.NODE_ENV === "production" && process.env.DB_SSL !== "true")
   throw new Error("Production database connections require DB_SSL=true");
 if (process.env.DATABASE_URL) {
+  const ca = process.env.DB_SSL === "true" ? databaseCA() : undefined;
   pool = new pg.Pool({
     connectionString: (() => {
       const u = new URL(process.env.DATABASE_URL);
@@ -17,15 +38,13 @@ if (process.env.DATABASE_URL) {
         u.searchParams.delete(k);
       return u.toString();
     })(),
-    max: 10,
+    max: Number(process.env.DB_POOL_MAX || (process.env.NODE_ENV === "production" ? 2 : 10)),
     options: "-c timezone=Asia/Kolkata",
     ssl:
       process.env.DB_SSL === "true"
         ? {
             rejectUnauthorized: true,
-            ...(process.env.DB_CA_PATH
-              ? { ca: readFileSync(process.env.DB_CA_PATH, "utf8") }
-              : {}),
+            ...(ca ? { ca } : {}),
           }
         : false,
     connectionTimeoutMillis: 10000,

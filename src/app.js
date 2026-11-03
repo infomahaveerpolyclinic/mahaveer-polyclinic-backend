@@ -86,11 +86,34 @@ app.use("/api", (req, res, next) => {
     return res.status(403).json({ error: "Untrusted request origin." });
   next();
 });
+app.get("/", (req, res) =>
+  res.json({ service: "Mahaveer Poly Clinic API", health: "/api/health" }),
+);
 app.get(
   "/api/health",
   A(async (req, res) => {
     await query("SELECT 1");
     res.json({ status: "ok", service: "Mahaveer Poly Clinic API" });
+  }),
+);
+app.get(
+  "/api/cron/maintenance",
+  A(async (req, res) => {
+    const configured = process.env.CRON_SECRET || "";
+    const supplied = req.get("authorization") || "";
+    const { timingSafeEqual } = await import("node:crypto");
+    const expected = Buffer.from(`Bearer ${configured}`);
+    const actual = Buffer.from(supplied);
+    if (
+      configured.length < 32 ||
+      expected.length !== actual.length ||
+      !timingSafeEqual(expected, actual)
+    )
+      return res.status(401).json({ error: "Unauthorized." });
+    const { maintenance, deliverNotifications } = await import("./jobs.js");
+    await maintenance();
+    await deliverNotifications();
+    res.json({ ok: true });
   }),
 );
 const authLimit = rateLimit({
@@ -1872,3 +1895,5 @@ app.use((err, req, res, next) => {
     .status(500)
     .json({ error: "The request could not be completed. Please try again." });
 });
+
+export default app;
