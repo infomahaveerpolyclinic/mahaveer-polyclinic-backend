@@ -1,3 +1,4 @@
+import { isQaFixture, isQaPatient } from "./qa-catalog.js";
 import { fail, audit } from "./security.js";
 import { createInvoice } from "./billing.js";
 import {
@@ -15,11 +16,8 @@ export async function bookVisit(db, user, v, source) {
   );
   if (!s?.available || !s.active || new Date(s.starts_at) <= new Date())
     fail(409, "This appointment time is no longer available.");
-  const qaPatient = user?.role === "patient" &&
-    /^test(?:\.|@)/.test(user.email || "") &&
-    (user.email || "").endsWith("@mahaveer.test");
-  if (source === "website" &&
-      (s.is_demo || /^QA\s/i.test(s.doctor_name || "")) && !qaPatient)
+  if (source === "website" && !isQaPatient(user) &&
+      (s.is_demo || isQaFixture(s.doctor_name)))
     fail(404, "This clinician is not available for public booking.");
   if (
     (

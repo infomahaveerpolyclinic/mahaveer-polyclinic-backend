@@ -1,40 +1,62 @@
-npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm.
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
 
 > mahaveer-clinic-api@2.0.0 test
 > node --test --test-concurrency=1 tests/*.test.js
 
-✔ public catalog is dynamic and contains no private doctor links or fake records (1565.813887ms)
-✔ authentication, role checks, CSRF and origin restrictions reject unauthorized access (15.469026ms)
-✔ online booking and reception share a locked slot, and a bill exists before any token (41.279514ms)
-✔ partial payments never issue a token; full payment issues exactly one token even on retry (46.540237ms)
-✔ same-day tokens stay unique and the next visit date starts at one (165.01972ms)
-✔ patients cannot read another patient’s bills, reports, documents or admin data (11.339936ms)
-✔ local QR reference remains pending until verified; duplicate references cannot be reused (39.401019ms)
-✔ doctor fee permission updates public prices but preserves existing invoice amounts (17.044415ms)
-✔ clinical access is scoped; consultation requires signed notes before completion (35.539011ms)
-✔ lab report requires a different reviewer and full payment; patients see no draft results (64.12901ms)
-✔ home collection capacity is locked; unsupported time cannot be booked (18.51035ms)
-✔ stock cannot be added without a supplier bill; private files reject active formats (28.628868ms)
-✔ supplier balances reject overpayment and duplicate supplier bills (15.343737ms)
-✔ pharmacy cart, wishlist, accepted stock and payment-gated delivery stay connected (71.221557ms)
-✔ stock expiry and supplier due reminders are idempotent per day (15.414743ms)
-✔ paid refreshment sales update stock and can be retrieved as walk-in bills (26.967829ms)
-✔ doctor buyer discount is server controlled and tracked separately from referral (10.357608ms)
-✔ reports and dashboards expose actual aggregates for authorized roles only (22.51962ms)
-✔ WhatsApp jobs remain unsent without credentials; consent revocation cancels pending messages (9.665747ms)
-✔ signed webhook validation rejects forged provider requests (3.40408ms)
-✔ OTP attempt limits and consumed challenges cannot be replayed (47.123853ms)
-✔ cancelled and expired unpaid visits are voided and cannot collect payment (88.53061ms)
-✔ partner report attachments remain private until independent review and payment (32.489895ms)
-✔ a valid captured payment webhook records once, verifies amount and issues one token (24.830495ms)
-✔ WhatsApp authentication request includes the code in both body and copy-code button (0.987446ms)
-✔ laboratory lookup supports exact patient identifiers before creating a lab order (5.427573ms)
-✔ patient sign-in can replace an existing staff session without stale-CSRF failure (40.975958ms)
-ℹ tests 27
+✔ public catalog is dynamic and contains no private doctor links or fake records (1109.461805ms)
+✔ authentication, role checks, CSRF and origin restrictions reject unauthorized access (14.926335ms)
+✔ online booking and reception share a locked slot, and a bill exists before any token (29.562048ms)
+✔ partial payments never issue a token; full payment issues exactly one token even on retry (41.434762ms)
+✔ same-day tokens stay unique and the next visit date starts at one (115.01218ms)
+✔ patients cannot read another patient’s bills, reports, documents or admin data (9.190812ms)
+✔ local QR reference remains pending until verified; duplicate references cannot be reused (31.756844ms)
+✔ doctor fee permission updates public prices but preserves existing invoice amounts (10.276539ms)
+✔ clinical access is scoped; consultation requires signed notes before completion (25.179548ms)
+✔ lab report requires a different reviewer and full payment; patients see no draft results (49.884122ms)
+✔ home collection capacity is locked; unsupported time cannot be booked (12.5978ms)
+✔ stock cannot be added without a supplier bill; private files reject active formats (22.710976ms)
+✔ supplier balances reject overpayment and duplicate supplier bills (11.390174ms)
+✔ pharmacy cart, wishlist, accepted stock and payment-gated delivery stay connected (54.33311ms)
+✔ stock expiry and supplier due reminders are idempotent per day (12.164887ms)
+✔ paid refreshment sales update stock and can be retrieved as walk-in bills (19.034407ms)
+✔ doctor buyer discount is server controlled and tracked separately from referral (7.821215ms)
+✔ reports and dashboards expose actual aggregates for authorized roles only (18.5856ms)
+✔ WhatsApp jobs remain unsent without credentials; consent revocation cancels pending messages (5.977212ms)
+✔ signed webhook validation rejects forged provider requests (3.016538ms)
+✔ OTP attempt limits and consumed challenges cannot be replayed (35.971704ms)
+✔ cancelled and expired unpaid visits are voided and cannot collect payment (70.773627ms)
+✔ partner report attachments remain private until independent review and payment (25.30818ms)
+✔ a valid captured payment webhook records once, verifies amount and issues one token (19.270899ms)
+✔ WhatsApp authentication request includes the code in both body and copy-code button (0.852087ms)
+✔ laboratory lookup supports exact patient identifiers before creating a lab order (8.267609ms)
+✔ patient sign-in can replace an existing staff session without stale-CSRF failure (65.602965ms)
+✔ partial appointment refund keeps the booking and token active until a separate cancellation (29.995573ms)
+✔ anonymous public catalog excludes QA-only clinicians and lab fixtures (4.591511ms)
+✔ numbered QA fixtures stay out of guest lists while clinician, lab and pharmacy fixtures remain administrable (22.606141ms)
+✔ Admin catalog lifecycle departments (32.223318ms)
+✔ Admin catalog lifecycle doctors (24.434981ms)
+✔ Admin catalog lifecycle tests (28.21259ms)
+✔ Admin catalog lifecycle items (34.713864ms)
+✔ Admin catalog lifecycle referrers (23.048417ms)
+✔ Admin catalog lifecycle suppliers (16.433027ms)
+✔ Admin catalog lifecycle programs (29.601667ms)
+✔ Admin registers and searches patients, updates fields, persists and prevents duplicates (22.098676ms)
+✔ Admin creates a staff account, changes permission, reloads state and disables sign-in (92.484827ms)
+✔ Admin creates an availability range, refreshes the list and blocks a slot (38.123685ms)
+✔ Notification retry changes an eligible staging record and preserves disabled delivery (14.400493ms)
+✔ Scoped physiotherapy worklists and completed sessions reconcile to Patient My Care and bills (47.129453ms)
+✔ Treating doctor creates a linked prescription; patient, pharmacy, invoice and dashboard agree (39.535134ms)
+✔ Patient appointment, bill, lab order and pharmacy order patient (68.354329ms)
+✔ Patient appointment, bill, lab order and pharmacy order patient2 (65.860699ms)
+✔ Patient appointment, bill, lab order and pharmacy order patient3 (61.335005ms)
+✔ Inventory adjustment persists to the batch, ledger and public sellable count (17.925488ms)
+✔ Owner CSV exports contain synthetic records and remain owner-only (20.539687ms)
+✔ Owner marks an alert read and the event remains visible with its persisted state (18.019306ms)
+ℹ tests 49
 ℹ suites 0
-ℹ pass 27
+ℹ pass 49
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 4361.828019
+ℹ duration_ms 5435.521598

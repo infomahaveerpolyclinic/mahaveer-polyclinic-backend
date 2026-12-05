@@ -5,6 +5,12 @@ import { readFile, readdir } from "node:fs/promises";
 import { randomUUID, createHmac } from "node:crypto";
 process.env.NODE_ENV = "test";
 process.env.DATABASE_URL = "";
+for (const key of [
+  "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET",
+  "WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_TEMPLATES_JSON",
+  "WHATSAPP_APP_SECRET", "WHATSAPP_VERIFY_TOKEN",
+]) process.env[key] = "";
+globalThis.fetch = async () => { throw new Error("External HTTP is disabled in local QA"); };
 process.env.PGLITE_PATH = "memory://";
 process.env.AUTH_SECRET = "test-only-secret-".repeat(6);
 process.env.APP_ORIGINS =
@@ -99,6 +105,7 @@ before(async () => {
     "accountant",
     "patient",
     "patient2",
+    "patient3",
   ]) {
     const [u] = await query(
       "INSERT INTO users(name,email,password_hash,role,must_change_password) VALUES($1,$2,$3,$4,false) RETURNING *",
@@ -106,7 +113,7 @@ before(async () => {
         "Test " + role,
         role + "@example.test",
         hashPassword(password),
-        role === "patient2" ? "patient" : role,
+        role.startsWith("patient") ? "patient" : role,
       ],
     );
     actors[role] = { user: u, agent: request.agent(app) };
@@ -121,6 +128,11 @@ before(async () => {
     [actors.patient2.user.id],
   );
   f.patient2 = p2;
+  const [p3] = await query(
+    "INSERT INTO patients(name,phone,date_of_birth,gender,consent_at,user_id) VALUES('Third synthetic patient','910000000003','1991-02-02','unspecified',now(),$1) RETURNING *",
+    [actors.patient3.user.id],
+  );
+  f.patient3 = p3;
   for (const role of Object.keys(actors)) {
     const path = role.startsWith("patient")
       ? "/patient/auth/login"
@@ -1037,10 +1049,14 @@ test("laboratory lookup supports exact patient identifiers before creating a lab
   assert.ok(r.rows.some((p) => Number(p.id) === Number(f.patient2.id)));
 });
 
-test('patient sign-in can replace an existing staff session without stale-CSRF failure',async()=>{
- const r=ok(await actors.inventory.agent.post('/api/patient/auth/login').set('Origin',origin).send({email:'patient@example.test',password}));
- assert.equal(r.user.role,'patient');
- assert.equal((await actors.inventory.agent.get('/api/catalog')).status,403);
+test("patient sign-in can replace an existing staff session without stale-CSRF failure", async () => {
+  const agent = request.agent(app);
+  ok(await agent.post("/api/auth/login").set("Origin", origin)
+    .send({ email: "inventory@example.test", password }));
+  const patient = ok(await agent.post("/api/patient/auth/login").set("Origin", origin)
+    .send({ email: "patient@example.test", password }));
+  assert.equal(patient.user.role, "patient");
+  assert.equal((await agent.get("/api/catalog")).status, 403);
 });
 
 test("partial appointment refund keeps the booking and token active until a separate cancellation", async () => {
@@ -1108,4 +1124,281 @@ test("anonymous public catalog excludes QA-only clinicians and lab fixtures", as
   assert.ok(!catalog.tests.some((x) => x.id === qaTest.id));
   await query("UPDATE doctors SET active=false WHERE id=$1", [qaDoctor.id]);
   await query("UPDATE lab_tests SET active=false WHERE id=$1", [qaTest.id]);
+});
+
+test("numbered QA fixtures stay out of guest lists while clinician, lab and pharmacy fixtures remain administrable", async () => {
+  const doctor = ok(await call("owner", "post", "/admin/catalog/doctors", {
+    name: "QA3-DEC05A-Clinician", qualification: "Synthetic", specialization: "Audit",
+    experience_years: 1, consultation_fee_paise: 4500,
+  }), 201);
+  const lab = ok(await call("owner", "post", "/admin/catalog/tests", {
+    code: "QA3-DEC05A-LAB", name: "Numbered fixture test", category: "Audit",
+    sample_type: "Synthetic", turnaround_hours: 2, price_paise: 3100,
+  }), 201);
+  const med = ok(await call("owner", "post", "/admin/catalog/items", {
+    sku: "QA3-DEC05A-MED", name: "Numbered fixture medicine", kind: "medicine",
+    unit: "pack", prescription_required: false, selling_price_paise: 1400,
+    tax_bps: 0, reorder_level: 2,
+  }), 201);
+  const staffCatalog = ok(await call("owner", "get", "/catalog"));
+  assert.ok(staffCatalog.doctors.some((row) => row.id === doctor.id));
+  assert.ok(staffCatalog.tests.some((row) => row.id === lab.id));
+  assert.ok(staffCatalog.items.some((row) => row.id === med.id));
+  for (const actor of [null, "patient"]) {
+    const catalog = ok(await call(actor, "get", "/public/catalog"));
+    const medicines = ok(await call(actor, "get", "/public/medicines"));
+    assert.ok(catalog.doctors.some((row) => row.id === f.doctor.id));
+    assert.ok(catalog.tests.some((row) => row.id === f.test.id));
+    assert.ok(medicines.some((row) => row.id === f.item.id));
+    assert.ok(!catalog.doctors.some((row) => row.id === doctor.id));
+    assert.ok(!catalog.tests.some((row) => row.id === lab.id));
+    assert.ok(!medicines.some((row) => row.id === med.id));
+  }
+});
+
+const catalogCases = [
+  {
+    type: "departments", table: "departments", duplicate: true, deactivation: true,
+    values: { name: "QA Department desk", description: "Synthetic clinic department" },
+  },
+  {
+    type: "doctors", table: "doctors", deactivation: true,
+    values: { name: "QA Clinician desk", qualification: "Synthetic", specialization: "Teaching",
+      experience_years: 2, consultation_fee_paise: 13000 },
+  },
+  {
+    type: "tests", table: "lab_tests", duplicate: true, deactivation: true,
+    values: { code: "QA-LAB-DESK", name: "QA Lab test desk", category: "Synthetic", sample_type: "Sample",
+      turnaround_hours: 3, price_paise: 3500 },
+  },
+  {
+    type: "items", table: "inventory_items", duplicate: true, deactivation: true,
+    values: { sku: "QA-MED-DESK", name: "QA Medicine desk", kind: "medicine", unit: "pack",
+      prescription_required: false, selling_price_paise: 2500, tax_bps: 0, reorder_level: 3 },
+  },
+  {
+    type: "referrers", table: "referrers", deactivation: true,
+    values: { name: "QA Referral desk", kind: "other", organization: "Synthetic" },
+  },
+  {
+    type: "suppliers", table: "suppliers",
+    values: { name: "QA Supplier desk", email: "synthetic@example.test" },
+  },
+  {
+    type: "programs", table: "care_programs", deactivation: true,
+    values: { name: "QA Program desk", category: "Synthetic", description: "Audit program" },
+  },
+];
+
+for (const { type, table, values, duplicate, deactivation } of catalogCases) {
+  test("Admin catalog lifecycle " + type, async () => {
+    const path = "/admin/catalog/" + type;
+    assert.equal((await call("owner", "post", path, { ...values, name: "" })).status, 400);
+    assert.equal((await call("receptionist", "post", path, values)).status, 403);
+    const record = ok(await call("owner", "post", path, values), 201);
+    async function catalogRecord() {
+      return ok(await call("owner", "get", "/catalog"))[type].find((row) => row.id === record.id);
+    }
+    assert.equal((await catalogRecord()).name, values.name);
+    if (duplicate) assert.equal((await call("owner", "post", path, values)).status, 409);
+    const name = values.name + " edited";
+    ok(await call("owner", "put", path + "/" + record.id, { ...values, name }));
+    assert.equal((await catalogRecord()).name, name);
+    const [saved] = await query("SELECT name FROM " + table + " WHERE id=$1", [record.id]);
+    assert.equal(saved.name, name);
+    if (deactivation) {
+      ok(await call("owner", "put", path + "/" + record.id, { ...values, name, active: false }));
+      assert.equal((await catalogRecord()).active, false);
+      const [disabled] = await query("SELECT active FROM " + table + " WHERE id=$1", [record.id]);
+      assert.equal(disabled.active, false);
+    }
+  });
+}
+
+test("Admin registers and searches patients, updates fields, persists and prevents duplicates", async () => {
+  const fixture = {
+    name: "Synthetic Registry Patient", phone: "910000000071", date_of_birth: "1990-02-01",
+    gender: "unspecified", consent: true, address: "Synthetic record",
+  };
+  assert.equal((await call("owner", "post", "/patients", { ...fixture, consent: false })).status, 400);
+  assert.equal((await call("pharmacy", "post", "/patients", fixture)).status, 403);
+  const patient = ok(await call("owner", "post", "/patients", fixture), 201);
+  assert.equal((await call("owner", "post", "/patients", fixture)).status, 409);
+  const search = "/patients?q=" + encodeURIComponent(patient.patient_no);
+  assert.ok(ok(await call("owner", "get", search)).rows.some((row) => row.id === patient.id));
+  const updated = { ...fixture, name: "Synthetic Registry Patient Updated", address: "Updated synthetic address" };
+  ok(await call("owner", "patch", "/patients/" + patient.id, updated));
+  assert.equal(ok(await call("owner", "get", search)).rows[0].name, updated.name);
+  assert.equal((await query("SELECT address FROM patients WHERE id=$1", [patient.id]))[0].address, updated.address);
+});
+
+test("Admin creates a staff account, changes permission, reloads state and disables sign-in", async () => {
+  const account = { name: "Synthetic Staff Lifecycle", email: "lifecycle@example.test", password, role: "receptionist" };
+  assert.equal((await call("owner", "post", "/admin/users", { ...account, password: "short" })).status, 400);
+  assert.equal((await call("inventory", "post", "/admin/users", account)).status, 403);
+  const user = ok(await call("owner", "post", "/admin/users", account), 201);
+  assert.equal((await call("owner", "post", "/admin/users", account)).status, 409);
+  const readUser = async () => ok(await call("owner", "get", "/admin/users")).find((row) => row.id === user.id);
+  assert.equal((await readUser()).role, "receptionist");
+  ok(await call("owner", "patch", "/admin/users/" + user.id, { role: "inventory" }));
+  assert.equal((await readUser()).role, "inventory");
+  ok(await call("owner", "patch", "/admin/users/" + user.id, { active: false }));
+  assert.equal((await readUser()).active, false);
+  assert.equal((await query("SELECT active FROM users WHERE id=$1", [user.id]))[0].active, false);
+  assert.equal((await call(null, "post", "/auth/login", { email: account.email, password })).status, 401);
+});
+
+test("Admin creates an availability range, refreshes the list and blocks a slot", async () => {
+  const body = { doctor_id: Number(f.doctor.id), date: dayIST(new Date(Date.now() + 86400000 * 8)),
+    start: "10:00", end: "10:30", minutes: 10 };
+  assert.equal((await call("owner", "post", "/slots", { ...body, end: body.start })).status, 400);
+  assert.equal((await call("inventory", "post", "/slots", body)).status, 403);
+  const records = ok(await call("owner", "post", "/slots", body), 201);
+  assert.equal(records.length, 3);
+  assert.deepEqual(ok(await call("owner", "post", "/slots", body), 201), []);
+  const slot = records[0];
+  const list = "/slots?doctor_id=" + body.doctor_id;
+  assert.ok(ok(await call("owner", "get", list)).some((row) => row.id === slot.id && row.available));
+  ok(await call("owner", "patch", "/slots/" + slot.id, { available: false }));
+  assert.ok(ok(await call("owner", "get", list)).some((row) => row.id === slot.id && !row.available));
+  const publicSlots = ok(await call(null, "get", "/public/slots?doctor_id=" + body.doctor_id + "&date=" + body.date));
+  assert.ok(!publicSlots.some((row) => row.id === slot.id));
+});
+
+test("Notification retry changes an eligible staging record and preserves disabled delivery", async () => {
+  const [item] = await query(
+    "INSERT INTO notification_outbox(patient_id,phone,event,params,dedupe_key,status) VALUES($1,$2,'appointment_confirmed','{}','blocked-synthetic-retry','blocked') RETURNING id",
+    [f.patient.id, f.patient.phone],
+  );
+  const outbox = ok(await call("owner", "get", "/ops/notifications"));
+  assert.ok(outbox.rows.some((row) => row.id === item.id && row.status === "blocked"));
+  assert.equal(outbox.configured, false);
+  const path = "/ops/notifications/" + item.id + "/retry";
+  assert.equal((await call("receptionist", "post", path, {})).status, 403);
+  ok(await call("owner", "post", path, {}));
+  assert.equal((await call("owner", "post", path, {})).status, 409);
+  assert.equal(ok(await call("owner", "get", "/ops/notifications")).rows.find((row) => row.id === item.id).status, "pending");
+  assert.equal((await query("SELECT status FROM notification_outbox WHERE id=$1", [item.id]))[0].status, "pending");
+});
+
+test("Scoped physiotherapy worklists and completed sessions reconcile to Patient My Care and bills", async () => {
+  assert.deepEqual(ok(await call("physio", "get", "/rehab")), []);
+  const [physio] = await query(
+    "INSERT INTO doctors(name,qualification,specialization,consultation_fee_paise,user_id) VALUES('Synthetic Physio','Synthetic','Physiotherapy',3100,$1) RETURNING id",
+    [actors.physio.user.id],
+  );
+  const slots = ok(await call("physio", "post", "/slots", {
+    doctor_id: Number(physio.id), date: dayIST(new Date(Date.now() + 86400000 * 9)),
+    start: "09:00", end: "09:20", minutes: 20,
+  }), 201);
+  const appointment = await book("patient2", slots[0]);
+  ok(await pay(appointment.invoice_id, "accountant", 3100), 201);
+  const plan = ok(await call("physio", "post", "/rehab", {
+    patient_id: Number(f.patient2.id), title: "Synthetic mobility plan", goals: "Synthetic QA",
+    planned_sessions: 1, session_fee_paise: 5000,
+  }), 201);
+  const session = ok(await call("physio", "post", "/rehab/" + plan.id + "/sessions", {
+    session_date: today(), notes: "Synthetic completed session", pain_score: 2,
+  }), 201);
+  const myCare = ok(await call("patient2", "get", "/patient/rehab"));
+  assert.ok(myCare.some((row) => row.id === plan.id));
+  assert.ok(ok(await call("patient2", "get", "/patient/bills")).some((row) => row.id === session.invoice_id));
+  const registered = ok(await call("receptionist", "get", "/rehab")).find((row) => row.id === plan.id);
+  assert.equal(registered.goals, undefined);
+  assert.ok(!ok(await call("doctor", "get", "/rehab")).some((row) => row.id === plan.id));
+  assert.equal(ok(await call("accountant", "get", "/invoices/" + session.invoice_id)).invoice.kind, "physio");
+});
+
+test("Treating doctor creates a linked prescription; patient, pharmacy, invoice and dashboard agree", async () => {
+  const prescription = ok(await call("doctor", "post", "/prescriptions", {
+    encounter_id: Number(f.encounter.id),
+    notes: "Synthetic audit prescription",
+    items: [{
+      item_id: Number(f.item.id), dosage: "Synthetic", frequency: "Synthetic", duration: "Synthetic",
+      instructions: "Synthetic workflow fixture", quantity: 1,
+    }],
+  }), 201);
+  const patientId = Number(prescription.patient_id);
+  const actor = patientId === Number(f.patient.id) ? "patient" : "patient2";
+  assert.ok(ok(await call(actor, "get", "/patient/prescriptions")).some((row) => row.id === prescription.id));
+  assert.ok(ok(await call("pharmacy", "get", "/prescriptions")).some((row) => row.id === prescription.id));
+  const linkedLab = ok(await call("doctor", "post", "/lab-orders", {
+    patient_id: patientId, encounter_id: Number(f.encounter.id), test_ids: [Number(f.test.id)],
+  }), 201);
+  assert.equal(Number(linkedLab.encounter_id), Number(f.encounter.id));
+  assert.ok(ok(await call(actor, "get", "/patient/reports")).some((row) => row.id === linkedLab.id));
+  assert.ok(ok(await call(actor, "get", "/patient/bills")).some((row) => row.id === linkedLab.invoice_id));
+  const invoice = ok(await call("owner", "get", "/invoices/" + f.booking.invoice_id));
+  assert.equal(invoice.invoice.appointment_id, f.booking.id);
+  assert.equal(invoice.invoice.balance_paise, 0);
+  assert.ok(ok(await call("owner", "get", "/dashboard")).revenue >= Number(invoice.invoice.total_paise));
+});
+
+for (const [index, actor] of ["patient", "patient2", "patient3"].entries()) {
+  test("Patient appointment, bill, lab order and pharmacy order " + actor, async () => {
+    const day = dayIST(new Date(Date.now() + 86400000 * 17));
+    const slot = await makeSlot(day, index * 20);
+    const appointment = await book(actor, slot);
+    ok(await pay(appointment.invoice_id, "accountant"), 201);
+    const visit = ok(await call(actor, "get", "/patient/appointments")).find((row) => row.id === appointment.id);
+    assert.equal(visit.status, "confirmed");
+    assert.ok(visit.token_number);
+    assert.equal(visit.balance_paise, 0);
+    const queue = ok(await call("receptionist", "get", "/queue?date=" + day));
+    assert.ok(queue.some((row) => row.appointment_id === appointment.id && row.number === visit.token_number));
+    const lab = ok(await call(actor, "post", "/patient/lab-orders", {
+      test_ids: [Number(f.test.id)], collection_mode: "clinic",
+    }), 201);
+    assert.ok(ok(await call(actor, "get", "/patient/reports")).some((row) => row.id === lab.id));
+    assert.ok(ok(await call(actor, "get", "/patient/bills")).some((row) => row.id === lab.invoice_id));
+    ok(await call(actor, "put", "/patient/wishlist/" + f.item.id, { saved: true }));
+    assert.ok(ok(await call(actor, "get", "/patient/wishlist")).some((row) => row.id === f.item.id));
+    ok(await call(actor, "put", "/patient/cart/" + f.item.id, { quantity: 1 }));
+    assert.ok(ok(await call(actor, "get", "/patient/cart")).some((row) => row.id === f.item.id && row.quantity === 1));
+    const order = ok(await call(actor, "post", "/patient/orders", {
+      delivery_mode: "pickup", request_key: randomUUID(),
+    }), 201);
+    assert.ok(ok(await call(actor, "get", "/patient/orders")).some((row) => row.id === order.id));
+    const accepted = ok(await call("pharmacy", "post", "/pharmacy/orders/" + order.id + "/action", {
+      action: "accept", note: "Synthetic pickup",
+    }));
+    assert.ok(ok(await call(actor, "get", "/patient/bills")).some((row) => row.id === accepted.invoice_id));
+    ok(await pay(accepted.invoice_id, "pharmacy", 2100), 201);
+  });
+}
+
+test("Inventory adjustment persists to the batch, ledger and public sellable count", async () => {
+  const [batch] = await query("SELECT id,quantity FROM inventory_batches WHERE item_id=$1", [f.item.id]);
+  const adjustment = { batch_id: Number(batch.id), quantity: -1, reason: "Synthetic stock correction" };
+  assert.equal((await call("inventory", "post", "/inventory/adjust", { ...adjustment, quantity: 0 })).status, 400);
+  assert.equal((await call("pharmacy", "post", "/inventory/adjust", adjustment)).status, 403);
+  ok(await call("inventory", "post", "/inventory/adjust", adjustment));
+  const after = ok(await call("owner", "get", "/inventory"));
+  assert.equal(after.batches.find((row) => row.id === batch.id).quantity, batch.quantity - 1);
+  assert.ok(after.movements.some((row) => row.reason === adjustment.reason));
+  const stock = ok(await call(null, "get", "/public/medicines")).find((row) => row.id === f.item.id);
+  assert.equal(stock.sellable_stock, batch.quantity - 1);
+});
+
+test("Owner CSV exports contain synthetic records and remain owner-only", async () => {
+  for (const type of ["patients", "invoices", "stock", "payments", "referrals"]) {
+    const path = "/admin/export/" + type;
+    const response = await call("owner", "get", path);
+    assert.equal(response.status, 200);
+    assert.match(response.headers["content-type"], /text\/csv/);
+    assert.ok(response.headers["content-disposition"].includes(type + ".csv"));
+    assert.equal((await call("accountant", "get", path)).status, 403);
+    if (type === "patients") assert.ok(response.text.includes("Synthetic Registry Patient Updated"));
+  }
+});
+
+test("Owner marks an alert read and the event remains visible with its persisted state", async () => {
+  const item = ok(await call("owner", "get", "/alerts")).find((row) => !row.read_at);
+  assert.ok(item);
+  const path = "/alerts/" + item.id + "/read";
+  assert.equal((await call("patient", "post", path, {})).status, 403);
+  ok(await call("owner", "post", path, {}));
+  ok(await call("owner", "post", path, {}));
+  assert.ok(ok(await call("owner", "get", "/alerts")).find((row) => row.id === item.id).read_at);
+  assert.equal((await query("SELECT count(*) AS n FROM alert_reads WHERE alert_id=$1 AND user_id=$2", [item.id, actors.owner.user.id]))[0].n, 1);
 });

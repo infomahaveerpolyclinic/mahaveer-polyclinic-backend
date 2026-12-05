@@ -1,3 +1,4 @@
+import { isQaPatient, qaFixturePattern } from "./qa-catalog.js";
 import {
   bookVisit,
   settleInvoice,
@@ -239,16 +240,14 @@ R.get(
     const [settings] = await query("SELECT * FROM clinic_settings WHERE id=1");
     // Test-only clinicians are visible solely to signed-in QA patient accounts,
     // never to public visitors or real patients. Admin/staff see full fixtures.
-    const qaCatalog = req.user?.role === "patient" &&
-      /^test(?:\.|@)/.test(req.user.email || "") &&
-      (req.user.email || "").endsWith("@mahaveer.test");
+    const qaCatalog = isQaPatient(req.user);
     const doctors = await query(
-      `SELECT d.id,d.name,d.qualification,d.specialization,d.bio,d.experience_years,d.consultation_fee_paise,d.image_url,p.name AS department FROM doctors d LEFT JOIN departments p ON p.id=d.department_id WHERE d.active=true AND ($1::boolean OR (d.is_demo=false AND d.name NOT ILIKE 'QA %')) ORDER BY d.id`,
-      [qaCatalog],
+      `SELECT d.id,d.name,d.qualification,d.specialization,d.bio,d.experience_years,d.consultation_fee_paise,d.image_url,p.name AS department FROM doctors d LEFT JOIN departments p ON p.id=d.department_id WHERE d.active=true AND ($1::boolean OR (d.is_demo=false AND d.name !~* $2)) ORDER BY d.id`,
+      [qaCatalog, qaFixturePattern],
     );
     const tests = await query(
-      "SELECT id,name,code,category,sample_type,turnaround_hours,preparation,price_paise,image_url,home_collection FROM lab_tests WHERE active=true AND ($1::boolean OR (code NOT ILIKE 'QA-%' AND name NOT ILIKE 'QA %')) ORDER BY name",
-      [qaCatalog],
+      "SELECT id,name,code,category,sample_type,turnaround_hours,preparation,price_paise,image_url,home_collection FROM lab_tests WHERE active=true AND ($1::boolean OR (code !~* $2 AND name !~* $2)) ORDER BY name",
+      [qaCatalog, qaFixturePattern],
     );
     const programs = await query(
       "SELECT * FROM care_programs WHERE active=true ORDER BY id",
@@ -294,12 +293,10 @@ R.get(
   A(async (req, res) => {
     const d = id.parse(req.query.doctor_id),
       day = date.parse(req.query.date);
-    const qaCatalog = req.user?.role === "patient" &&
-      /^test(?:\.|@)/.test(req.user.email || "") &&
-      (req.user.email || "").endsWith("@mahaveer.test");
+    const qaCatalog = isQaPatient(req.user);
     const slots = await query(
-      `SELECT s.* FROM doctor_slots s JOIN doctors d ON d.id=s.doctor_id WHERE s.doctor_id=$1 AND (s.starts_at AT TIME ZONE 'Asia/Kolkata')::date=$2::date AND s.starts_at>now() AND s.available=true AND d.active=true AND ($3::boolean OR (d.is_demo=false AND d.name NOT ILIKE 'QA %')) AND NOT EXISTS(SELECT 1 FROM appointments a WHERE a.slot_id=s.id AND a.status NOT IN ('cancelled','no_show')) ORDER BY s.starts_at`,
-      [d, day, qaCatalog],
+      `SELECT s.* FROM doctor_slots s JOIN doctors d ON d.id=s.doctor_id WHERE s.doctor_id=$1 AND (s.starts_at AT TIME ZONE 'Asia/Kolkata')::date=$2::date AND s.starts_at>now() AND s.available=true AND d.active=true AND ($3::boolean OR (d.is_demo=false AND d.name !~* $4)) AND NOT EXISTS(SELECT 1 FROM appointments a WHERE a.slot_id=s.id AND a.status NOT IN ('cancelled','no_show')) ORDER BY s.starts_at`,
+      [d, day, qaCatalog, qaFixturePattern],
     );
     res.json(slots);
   }),
@@ -1372,8 +1369,8 @@ R.get(
       ? (await doctorId(req.user)) || 0
       : null;
     const rows = await query(
-      `SELECT r.*,p.name AS patient_name,p.patient_no,d.name AS doctor_name,(SELECT count(*) FROM rehab_sessions s WHERE s.plan_id=r.id) AS completed_sessions FROM rehab_plans r JOIN patients p ON p.id=r.patient_id JOIN doctors d ON d.id=r.doctor_id ${did ? "WHERE r.doctor_id=$1" : ""} ORDER BY r.id DESC`,
-      did ? [did] : [],
+      `SELECT r.*,p.name AS patient_name,p.patient_no,d.name AS doctor_name,(SELECT count(*) FROM rehab_sessions s WHERE s.plan_id=r.id) AS completed_sessions FROM rehab_plans r JOIN patients p ON p.id=r.patient_id JOIN doctors d ON d.id=r.doctor_id ${did !== null ? "WHERE r.doctor_id=$1" : ""} ORDER BY r.id DESC`,
+      did !== null ? [did] : [],
     );
     for (const r of rows) {
       r.sessions = await query(

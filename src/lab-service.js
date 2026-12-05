@@ -1,3 +1,4 @@
+import { isQaFixture, isQaPatient } from "./qa-catalog.js";
 import { fail, token, audit, doctorId, canAccessPatient } from "./security.js";
 import { createInvoice } from "./billing.js";
 import { alert, notifyPatient, portalLink } from "./events.js";
@@ -59,7 +60,9 @@ export async function createLabOrder(db, user, v) {
       "SELECT * FROM lab_tests WHERE id=$1 AND active=true",
       [tid],
     );
-    if (!t) fail(400, "This laboratory test is unavailable.");
+    if (!t || (user.role === "patient" && !isQaPatient(user) &&
+        (isQaFixture(t.code) || isQaFixture(t.name))))
+      fail(400, "This laboratory test is unavailable.");
     if (v.collection_mode === "home" && !t.home_collection)
       fail(400, `${t.name} requires clinic collection.`);
     if (v.partner_id && v.direction === "inbound") {

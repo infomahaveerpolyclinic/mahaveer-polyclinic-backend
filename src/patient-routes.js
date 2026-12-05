@@ -1,3 +1,4 @@
+import { isQaFixture, isQaPatient, qaFixturePattern } from "./qa-catalog.js";
 import express from "express";
 import { randomInt } from "node:crypto";
 import { query, transaction } from "./db.js";
@@ -450,7 +451,8 @@ R.get(
   A(async (req, res) => {
     res.json(
       await query(
-        "SELECT id,sku,name,generic_name,unit,prescription_required,selling_price_paise,tax_bps,sellable_stock,image_url,description,home_delivery FROM inventory_summary WHERE active=true AND kind='medicine' AND sku NOT ILIKE 'QA-%' AND name NOT ILIKE 'QA %' ORDER BY name",
+        "SELECT id,sku,name,generic_name,unit,prescription_required,selling_price_paise,tax_bps,sellable_stock,image_url,description,home_delivery FROM inventory_summary WHERE active=true AND kind='medicine' AND ($1::boolean OR (sku !~* $2 AND name !~* $2)) ORDER BY name",
+        [isQaPatient(req.user), qaFixturePattern],
       ),
     );
   }),
@@ -471,12 +473,21 @@ R.get(
   A(async (req, res) =>
     res.json(
       await query(
-        "SELECT c.quantity,i.id,i.name,i.selling_price_paise,i.tax_bps,i.sellable_stock,i.image_url,i.prescription_required FROM patient_cart c JOIN inventory_summary i ON i.id=c.item_id WHERE c.patient_id=$1 ORDER BY i.name",
-        [pid(req)],
+        "SELECT c.quantity,i.id,i.name,i.selling_price_paise,i.tax_bps,i.sellable_stock,i.image_url,i.prescription_required FROM patient_cart c JOIN inventory_summary i ON i.id=c.item_id WHERE c.patient_id=$1 AND ($2::boolean OR (i.sku !~* $3 AND i.name !~* $3)) ORDER BY i.name",
+        [pid(req), isQaPatient(req.user), qaFixturePattern],
       ),
     ),
   ),
 );
+async function requireCatalogMedicine(req, itemId) {
+  const [item] = await query(
+    "SELECT sku,name FROM inventory_items WHERE id=$1 AND active=true AND kind='medicine'",
+    [itemId],
+  );
+  if (!item || (!isQaPatient(req.user) &&
+      (isQaFixture(item.sku) || isQaFixture(item.name))))
+    fail(404, "Medicine is unavailable.");
+}
 R.put(
   "/patient/cart/:id",
   patient,
@@ -491,15 +502,7 @@ R.put(
         [pid(req), itemId],
       );
     else {
-      if (
-        !(
-          await query(
-            "SELECT 1 FROM inventory_items WHERE id=$1 AND active=true AND kind='medicine'",
-            [itemId],
-          )
-        ).length
-      )
-        fail(404, "Medicine is unavailable.");
+      await requireCatalogMedicine(req, itemId);
       await query(
         "INSERT INTO patient_cart(patient_id,item_id,quantity) VALUES($1,$2,$3) ON CONFLICT(patient_id,item_id) DO UPDATE SET quantity=EXCLUDED.quantity",
         [pid(req), itemId, v.quantity],
@@ -514,8 +517,8 @@ R.get(
   A(async (req, res) =>
     res.json(
       await query(
-        "SELECT i.id,i.name,i.generic_name,i.image_url,i.selling_price_paise,i.sellable_stock FROM patient_wishlist w JOIN inventory_summary i ON i.id=w.item_id WHERE w.patient_id=$1",
-        [pid(req)],
+        "SELECT i.id,i.name,i.generic_name,i.image_url,i.selling_price_paise,i.sellable_stock FROM patient_wishlist w JOIN inventory_summary i ON i.id=w.item_id WHERE w.patient_id=$1 AND ($2::boolean OR (i.sku !~* $3 AND i.name !~* $3))",
+        [pid(req), isQaPatient(req.user), qaFixturePattern],
       ),
     ),
   ),
@@ -525,15 +528,17 @@ R.put(
   patient,
   A(async (req, res) => {
     const v = z.object({ saved: z.boolean() }).parse(req.body);
-    if (v.saved)
+    const itemId = id.parse(req.params.id);
+    if (v.saved) {
+      await requireCatalogMedicine(req, itemId);
       await query(
         "INSERT INTO patient_wishlist(patient_id,item_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
-        [pid(req), id.parse(req.params.id)],
+        [pid(req), itemId],
       );
-    else
+    } else
       await query(
         "DELETE FROM patient_wishlist WHERE patient_id=$1 AND item_id=$2",
-        [pid(req), id.parse(req.params.id)],
+        [pid(req), itemId],
       );
     res.json({ ok: true });
   }),
@@ -566,7 +571,7 @@ R.post(
         return old;
       }
       const items = await db.query(
-        "SELECT c.*,i.active,i.prescription_required,i.home_delivery,s.sellable_stock FROM patient_cart c JOIN inventory_items i ON i.id=c.item_id JOIN inventory_summary s ON s.id=i.id WHERE c.patient_id=$1",
+        "SELECT c.*,i.active,i.kind,i.sku,i.name,i.prescription_required,i.home_delivery,s.sellable_stock FROM patient_cart c JOIN inventory_items i ON i.id=c.item_id JOIN inventory_summary s ON s.id=i.id WHERE c.patient_id=$1",
         [pid(req)],
       );
       if (!items.length) fail(400, "Your cart is empty.");
@@ -575,7 +580,9 @@ R.post(
         v.delivery_address.trim().length < 10
       )
         fail(400, "Enter your complete delivery address.");
-      if (items.some((i) => !i.active || Number(i.sellable_stock) < i.quantity))
+      if (items.some((i) => !i.active || i.kind !== "medicine" ||
+          Number(i.sellable_stock) < i.quantity || (!isQaPatient(req.user) &&
+            (isQaFixture(i.sku) || isQaFixture(i.name)))))
         fail(409, "A cart item is unavailable. Refresh your cart.");
       if (v.delivery_mode === "delivery" && items.some((i) => !i.home_delivery))
         fail(400, "Some items are available only for clinic pickup.");
