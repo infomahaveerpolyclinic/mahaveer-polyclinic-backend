@@ -450,7 +450,7 @@ R.get(
   A(async (req, res) => {
     res.json(
       await query(
-        "SELECT id,sku,name,generic_name,unit,prescription_required,selling_price_paise,tax_bps,sellable_stock,image_url,description,home_delivery FROM inventory_summary WHERE active=true AND kind='medicine' ORDER BY name",
+        "SELECT id,sku,name,generic_name,unit,prescription_required,selling_price_paise,tax_bps,sellable_stock,image_url,description,home_delivery FROM inventory_summary WHERE active=true AND kind='medicine' AND sku NOT ILIKE 'QA-%' AND name NOT ILIKE 'QA %' ORDER BY name",
       ),
     );
   }),

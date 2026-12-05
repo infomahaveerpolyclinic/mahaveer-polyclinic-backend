@@ -10,11 +10,17 @@ import {
 } from "./events.js";
 export async function bookVisit(db, user, v, source) {
   const [s] = await db.query(
-    "SELECT s.*,d.active,d.name AS doctor_name,d.consultation_fee_paise,u.role AS clinical_role FROM doctor_slots s JOIN doctors d ON d.id=s.doctor_id LEFT JOIN users u ON u.id=d.user_id WHERE s.id=$1 FOR UPDATE OF s",
+    "SELECT s.*,d.active,d.is_demo,d.name AS doctor_name,d.consultation_fee_paise,u.role AS clinical_role FROM doctor_slots s JOIN doctors d ON d.id=s.doctor_id LEFT JOIN users u ON u.id=d.user_id WHERE s.id=$1 FOR UPDATE OF s",
     [v.slot_id],
   );
   if (!s?.available || !s.active || new Date(s.starts_at) <= new Date())
     fail(409, "This appointment time is no longer available.");
+  const qaPatient = user?.role === "patient" &&
+    /^test(?:\.|@)/.test(user.email || "") &&
+    (user.email || "").endsWith("@mahaveer.test");
+  if (source === "website" &&
+      (s.is_demo || /^QA\s/i.test(s.doctor_name || "")) && !qaPatient)
+    fail(404, "This clinician is not available for public booking.");
   if (
     (
       await db.query(
@@ -221,17 +227,12 @@ export async function recordPayment(db, user, iid, v) {
     amount_paise: v.amount_paise,
   });
   if (v.kind === "payment") await settleInvoice(db, iid, user);
-  else {
-    const [qt] = await db.query(
-      "UPDATE queue_tokens SET status='cancelled' WHERE invoice_id=$1 AND status IN ('waiting','called','skipped') RETURNING *",
-      [iid],
-    );
-    if (qt?.appointment_id)
-      await db.query(
-        "UPDATE appointments SET status='cancelled' WHERE id=$1 AND status IN ('requested','confirmed','arrived')",
-        [qt.appointment_id],
-      );
-  }
+  // A financial refund is NOT an instruction to cancel clinical care.
+  // An owner/receptionist must cancel the appointment using its dedicated
+  // status transition. Check-in still requires the invoice to be settled.
+  // Previously the refund pathway silently cancelled active queue tokens,
+  // including a ₹50 correction on a ₹500 confirmed consultation.
+
   if (v.kind === "refund" && i.appointment_id) {
     const [visit] = await db.query(
       "SELECT status FROM appointments WHERE id=$1",

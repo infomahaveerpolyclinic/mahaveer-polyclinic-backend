@@ -1042,3 +1042,70 @@ test('patient sign-in can replace an existing staff session without stale-CSRF f
  assert.equal(r.user.role,'patient');
  assert.equal((await actors.inventory.agent.get('/api/catalog')).status,403);
 });
+
+test("partial appointment refund keeps the booking and token active until a separate cancellation", async () => {
+  const b = await book("patient", await makeSlot(f.nextDay, 300));
+  ok(await pay(b.invoice_id, "owner", 50000), 201);
+  const [before] = await query(
+    "SELECT status FROM appointments WHERE id=$1",
+    [b.id],
+  );
+  const [queueBefore] = await query(
+    "SELECT id,status FROM queue_tokens WHERE appointment_id=$1",
+    [b.id],
+  );
+  assert.equal(before.status, "confirmed");
+  assert.equal(queueBefore.status, "waiting");
+  ok(
+    await call("owner", "post", `/invoices/${b.invoice_id}/payments`, {
+      amount_paise: 5000,
+      kind: "refund",
+      method: "cash",
+      reference: "",
+      reason: "QA correction on paid appointment",
+      idempotency_key: randomUUID(),
+    }),
+    201,
+  );
+  const [after] = await query(
+    "SELECT status FROM appointments WHERE id=$1",
+    [b.id],
+  );
+  const [queueAfter] = await query(
+    "SELECT id,status FROM queue_tokens WHERE appointment_id=$1",
+    [b.id],
+  );
+  const [invoice] = await query(
+    "SELECT paid_paise,balance_paise FROM invoice_balances WHERE id=$1",
+    [b.invoice_id],
+  );
+  assert.equal(after.status, "confirmed");
+  assert.equal(queueAfter.status, "waiting");
+  assert.equal(queueAfter.id, queueBefore.id);
+  assert.equal(Number(invoice.paid_paise), 45000);
+  assert.equal(Number(invoice.balance_paise), 5000);
+  ok(await pay(b.invoice_id, "owner", 5000), 201);
+  const [balanced] = await query(
+    "SELECT balance_paise FROM invoice_balances WHERE id=$1",
+    [b.invoice_id],
+  );
+  assert.equal(Number(balanced.balance_paise), 0);
+  assert.equal(
+    (await query("SELECT count(*) AS n FROM queue_tokens WHERE appointment_id=$1", [b.id]))[0].n,
+    1,
+  );
+});
+
+test("anonymous public catalog excludes QA-only clinicians and lab fixtures", async () => {
+  const [qaDoctor] = await query(
+    "INSERT INTO doctors(name,qualification,specialization,consultation_fee_paise,is_demo) VALUES('QA TEST ONLY clinician','Synthetic','QA',50000,true) RETURNING id",
+  );
+  const [qaTest] = await query(
+    "INSERT INTO lab_tests(code,name,sample_type,price_paise) VALUES('QA-PUBLIC-HIDDEN','QA TEST ONLY lab','Synthetic',1000) RETURNING id",
+  );
+  const catalog = ok(await call(null, "get", "/public/catalog"));
+  assert.ok(!catalog.doctors.some((x) => x.id === qaDoctor.id));
+  assert.ok(!catalog.tests.some((x) => x.id === qaTest.id));
+  await query("UPDATE doctors SET active=false WHERE id=$1", [qaDoctor.id]);
+  await query("UPDATE lab_tests SET active=false WHERE id=$1", [qaTest.id]);
+});

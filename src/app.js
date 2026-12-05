@@ -43,6 +43,15 @@ import {
   parse,
 } from "./validation.js";
 import { createInvoice, dispense } from "./billing.js";
+import { whatsappReady } from "./whatsapp.js";
+function whatsappConfigHasOtpTemplate() {
+  try {
+    const templates = JSON.parse(process.env.WHATSAPP_TEMPLATES_JSON || "{}");
+    return whatsappReady() && Boolean(templates.auth_otp?.name);
+  } catch {
+    return false;
+  }
+}
 export const app = express();
 app.disable("x-powered-by");
 if (process.env.TRUST_PROXY === "true") app.set("trust proxy", 1);
@@ -228,11 +237,18 @@ R.get(
   "/public/catalog",
   A(async (req, res) => {
     const [settings] = await query("SELECT * FROM clinic_settings WHERE id=1");
+    // Test-only clinicians are visible solely to signed-in QA patient accounts,
+    // never to public visitors or real patients. Admin/staff see full fixtures.
+    const qaCatalog = req.user?.role === "patient" &&
+      /^test(?:\.|@)/.test(req.user.email || "") &&
+      (req.user.email || "").endsWith("@mahaveer.test");
     const doctors = await query(
-      `SELECT d.id,d.name,d.qualification,d.specialization,d.bio,d.experience_years,d.consultation_fee_paise,d.image_url,p.name AS department FROM doctors d LEFT JOIN departments p ON p.id=d.department_id WHERE d.active=true ORDER BY d.id`,
+      `SELECT d.id,d.name,d.qualification,d.specialization,d.bio,d.experience_years,d.consultation_fee_paise,d.image_url,p.name AS department FROM doctors d LEFT JOIN departments p ON p.id=d.department_id WHERE d.active=true AND ($1::boolean OR (d.is_demo=false AND d.name NOT ILIKE 'QA %')) ORDER BY d.id`,
+      [qaCatalog],
     );
     const tests = await query(
-      "SELECT id,name,code,category,sample_type,turnaround_hours,preparation,price_paise,image_url,home_collection FROM lab_tests WHERE active=true ORDER BY name",
+      "SELECT id,name,code,category,sample_type,turnaround_hours,preparation,price_paise,image_url,home_collection FROM lab_tests WHERE active=true AND ($1::boolean OR (code NOT ILIKE 'QA-%' AND name NOT ILIKE 'QA %')) ORDER BY name",
+      [qaCatalog],
     );
     const programs = await query(
       "SELECT * FROM care_programs WHERE active=true ORDER BY id",
@@ -265,6 +281,7 @@ R.get(
         razorpay_enabled: Boolean(
           process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET,
         ),
+        whatsapp_enabled: whatsappConfigHasOtpTemplate(),
       },
       doctors,
       tests,
@@ -277,9 +294,12 @@ R.get(
   A(async (req, res) => {
     const d = id.parse(req.query.doctor_id),
       day = date.parse(req.query.date);
+    const qaCatalog = req.user?.role === "patient" &&
+      /^test(?:\.|@)/.test(req.user.email || "") &&
+      (req.user.email || "").endsWith("@mahaveer.test");
     const slots = await query(
-      `SELECT s.* FROM doctor_slots s JOIN doctors d ON d.id=s.doctor_id WHERE s.doctor_id=$1 AND (s.starts_at AT TIME ZONE 'Asia/Kolkata')::date=$2::date AND s.starts_at>now() AND s.available=true AND d.active=true AND NOT EXISTS(SELECT 1 FROM appointments a WHERE a.slot_id=s.id AND a.status NOT IN ('cancelled','no_show')) ORDER BY s.starts_at`,
-      [d, day],
+      `SELECT s.* FROM doctor_slots s JOIN doctors d ON d.id=s.doctor_id WHERE s.doctor_id=$1 AND (s.starts_at AT TIME ZONE 'Asia/Kolkata')::date=$2::date AND s.starts_at>now() AND s.available=true AND d.active=true AND ($3::boolean OR (d.is_demo=false AND d.name NOT ILIKE 'QA %')) AND NOT EXISTS(SELECT 1 FROM appointments a WHERE a.slot_id=s.id AND a.status NOT IN ('cancelled','no_show')) ORDER BY s.starts_at`,
+      [d, day, qaCatalog],
     );
     res.json(slots);
   }),
