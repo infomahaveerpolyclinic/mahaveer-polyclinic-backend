@@ -68,7 +68,7 @@ export async function authenticate(req, res, next) {
     const t = req.cookies.mpc_session;
     if (t) {
       const [u] = await query(
-        `SELECT u.id,u.name,u.email,u.role,u.must_change_password,u.last_login_at,(SELECT p.id FROM patients p WHERE p.user_id=u.id) AS patient_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND u.active=true`,
+        `SELECT u.id,u.name,u.email,u.role,u.must_change_password,u.last_login_at,u.page_access,(SELECT p.id FROM patients p WHERE p.user_id=u.id) AS patient_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND u.active=true`,
         [hash(t)],
       );
       if (u) {

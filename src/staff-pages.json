@@ -1,0 +1,261 @@
+{
+  "overview": {
+    "title": "Overview",
+    "roles": [
+      "receptionist",
+      "doctor",
+      "physio",
+      "lab",
+      "lab_manager",
+      "pharmacy",
+      "inventory",
+      "accountant"
+    ],
+    "writers": []
+  },
+  "queue": {
+    "title": "Live token desk",
+    "roles": [
+      "receptionist",
+      "doctor",
+      "physio",
+      "lab",
+      "lab_manager"
+    ],
+    "writers": [
+      "receptionist",
+      "doctor",
+      "physio",
+      "lab",
+      "lab_manager"
+    ]
+  },
+  "crm": {
+    "title": "My practice & schedule",
+    "roles": [
+      "doctor",
+      "physio"
+    ],
+    "writers": [
+      "doctor",
+      "physio"
+    ]
+  },
+  "payment-review": {
+    "title": "Verify online payments",
+    "roles": [
+      "receptionist",
+      "accountant",
+      "lab",
+      "lab_manager",
+      "pharmacy"
+    ],
+    "writers": [
+      "receptionist",
+      "accountant",
+      "lab",
+      "lab_manager",
+      "pharmacy"
+    ]
+  },
+  "orders": {
+    "title": "Pharmacy orders",
+    "roles": [
+      "pharmacy"
+    ],
+    "writers": [
+      "pharmacy"
+    ]
+  },
+  "purchases": {
+    "title": "Purchase bills & dues",
+    "roles": [
+      "pharmacy",
+      "inventory",
+      "accountant"
+    ],
+    "writers": [
+      "pharmacy",
+      "inventory",
+      "accountant"
+    ]
+  },
+  "lab-exchange": {
+    "title": "Lab exchange",
+    "roles": [
+      "lab",
+      "lab_manager"
+    ],
+    "writers": [
+      "lab",
+      "lab_manager"
+    ]
+  },
+  "refreshments": {
+    "title": "Refreshment counter",
+    "roles": [
+      "receptionist"
+    ],
+    "writers": [
+      "receptionist"
+    ]
+  },
+  "insights": {
+    "title": "Clinic performance",
+    "roles": [
+      "accountant"
+    ],
+    "writers": [
+      "accountant"
+    ]
+  },
+  "alerts": {
+    "title": "Alerts",
+    "roles": [
+      "receptionist",
+      "doctor",
+      "physio",
+      "lab",
+      "lab_manager",
+      "pharmacy",
+      "inventory",
+      "accountant"
+    ],
+    "writers": [
+      "receptionist",
+      "doctor",
+      "physio",
+      "lab",
+      "lab_manager",
+      "pharmacy",
+      "inventory",
+      "accountant"
+    ]
+  },
+  "appointments": {
+    "title": "Appointments",
+    "roles": [
+      "receptionist",
+      "doctor",
+      "physio",
+      "accountant"
+    ],
+    "writers": [
+      "receptionist",
+      "doctor",
+      "physio",
+      "accountant"
+    ]
+  },
+  "patients": {
+    "title": "Patients",
+    "roles": [
+      "receptionist",
+      "doctor",
+      "physio",
+      "lab",
+      "lab_manager",
+      "pharmacy",
+      "accountant"
+    ],
+    "writers": [
+      "receptionist"
+    ]
+  },
+  "doctors": {
+    "title": "Doctors & schedules",
+    "roles": [
+      "receptionist",
+      "doctor",
+      "physio"
+    ],
+    "writers": [
+      "receptionist",
+      "doctor",
+      "physio"
+    ]
+  },
+  "lab": {
+    "title": "Laboratory",
+    "roles": [
+      "receptionist",
+      "doctor",
+      "physio",
+      "lab",
+      "lab_manager"
+    ],
+    "writers": [
+      "receptionist",
+      "doctor",
+      "physio",
+      "lab",
+      "lab_manager"
+    ]
+  },
+  "pharmacy": {
+    "title": "Pharmacy",
+    "roles": [
+      "doctor",
+      "pharmacy"
+    ],
+    "writers": [
+      "pharmacy"
+    ]
+  },
+  "rehab": {
+    "title": "Physiotherapy",
+    "roles": [
+      "receptionist",
+      "doctor",
+      "physio"
+    ],
+    "writers": [
+      "doctor",
+      "physio"
+    ]
+  },
+  "inventory": {
+    "title": "Inventory",
+    "roles": [
+      "pharmacy",
+      "inventory"
+    ],
+    "writers": [
+      "pharmacy",
+      "inventory"
+    ]
+  },
+  "billing": {
+    "title": "Billing & payments",
+    "roles": [
+      "receptionist",
+      "lab",
+      "lab_manager",
+      "pharmacy",
+      "accountant"
+    ],
+    "writers": [
+      "receptionist",
+      "lab",
+      "lab_manager",
+      "pharmacy",
+      "accountant"
+    ]
+  },
+  "requests": {
+    "title": "Patient enquiries",
+    "roles": [
+      "receptionist"
+    ],
+    "writers": [
+      "receptionist"
+    ]
+  },
+  "reports": {
+    "title": "Reports & referrals",
+    "roles": [
+      "accountant"
+    ],
+    "writers": []
+  }
+}

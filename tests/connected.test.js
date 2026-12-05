@@ -5,6 +5,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { randomUUID, createHmac } from "node:crypto";
 process.env.NODE_ENV = "test";
 process.env.DATABASE_URL = "";
+process.env.CLOUDINARY_URL = "";
 for (const key of [
   "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET",
   "WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_TEMPLATES_JSON",
@@ -24,6 +25,7 @@ const origin = "http://localhost:5174",
   actors = {},
   f = {};
 const password = "Test-only-password-4f77";
+const catalogPhoto = "https://example.test/catalog-fixture.png";
 async function call(who, method, path, body) {
   let r = (who ? actors[who].agent : request(app))
     [method]("/api" + path)
@@ -710,7 +712,7 @@ test("paid refreshment sales update stock and can be retrieved as walk-in bills"
       price_paise: 1000,
       stock: 5,
       active: true,
-      image_url: "",
+      image_url: catalogPhoto,
     }),
   );
   const sale = ok(
@@ -1132,11 +1134,11 @@ test("numbered QA fixtures stay out of guest lists while clinician, lab and phar
     experience_years: 1, consultation_fee_paise: 4500,
   }), 201);
   const lab = ok(await call("owner", "post", "/admin/catalog/tests", {
-    code: "QA3-DEC05A-LAB", name: "Numbered fixture test", category: "Audit",
+    code: "QA3-DEC05A-LAB", name: "Numbered fixture test", image_url: catalogPhoto, category: "Audit",
     sample_type: "Synthetic", turnaround_hours: 2, price_paise: 3100,
   }), 201);
   const med = ok(await call("owner", "post", "/admin/catalog/items", {
-    sku: "QA3-DEC05A-MED", name: "Numbered fixture medicine", kind: "medicine",
+    sku: "QA3-DEC05A-MED", name: "Numbered fixture medicine", image_url: catalogPhoto, kind: "medicine",
     unit: "pack", prescription_required: false, selling_price_paise: 1400,
     tax_bps: 0, reorder_level: 2,
   }), 201);
@@ -1168,12 +1170,12 @@ const catalogCases = [
   },
   {
     type: "tests", table: "lab_tests", duplicate: true, deactivation: true,
-    values: { code: "QA-LAB-DESK", name: "QA Lab test desk", category: "Synthetic", sample_type: "Sample",
+    values: { code: "QA-LAB-DESK", name: "QA Lab test desk", image_url: catalogPhoto, category: "Synthetic", sample_type: "Sample",
       turnaround_hours: 3, price_paise: 3500 },
   },
   {
     type: "items", table: "inventory_items", duplicate: true, deactivation: true,
-    values: { sku: "QA-MED-DESK", name: "QA Medicine desk", kind: "medicine", unit: "pack",
+    values: { sku: "QA-MED-DESK", name: "QA Medicine desk", image_url: catalogPhoto, kind: "medicine", unit: "pack",
       prescription_required: false, selling_price_paise: 2500, tax_bps: 0, reorder_level: 3 },
   },
   {
@@ -1401,4 +1403,106 @@ test("Owner marks an alert read and the event remains visible with its persisted
   ok(await call("owner", "post", path, {}));
   assert.ok(ok(await call("owner", "get", "/alerts")).find((row) => row.id === item.id).read_at);
   assert.equal((await query("SELECT count(*) AS n FROM alert_reads WHERE alert_id=$1 AND user_id=$2", [item.id, actors.owner.user.id]))[0].n, 1);
+});
+
+const tinyCatalogPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXxoAAAAASUVORK5CYII=";
+
+test("Cloudinary catalog uploads retain URL-only support and require valid configuration and files", async (t) => {
+  const { v2: cloudinary } = await import("cloudinary");
+  const upload = t.mock.method(cloudinary.uploader, "upload", async () => assert.fail("Provider should not be called"));
+  t.after(() => { process.env.CLOUDINARY_URL = ""; });
+  const path = "/ops/catalog/refreshments";
+  const body = { name: "Synthetic image checks", price_paise: 1500, stock: 5, active: true };
+
+  process.env.CLOUDINARY_URL = "";
+  assert.equal((await call("owner", "post", path, { ...body, image_data: tinyCatalogPng })).status, 503);
+  const imageUrl = "https://example.test/legacy-image.png";
+  const existing = ok(await call("owner", "post", path, { ...body, image_url: imageUrl }));
+  assert.equal(existing.image_url, imageUrl);
+  assert.equal((await call("owner", "post", path, { ...body, image_data: "data:image/png;base64,SGVsbG8=" })).status, 400);
+  assert.equal((await call("owner", "post", path, { ...body, image_data: "data:image/png;base64," + "A".repeat(4 * 1024 * 1024 + 16) })).status, 413);
+  assert.equal((await call("receptionist", "post", path, { ...body, image_data: tinyCatalogPng })).status, 403);
+  assert.equal(upload.mock.callCount(), 0);
+});
+
+test("Catalog images are uploaded on save and persist as optimized URLs across portals", async (t) => {
+  const { v2: cloudinary } = await import("cloudinary");
+  process.env.CLOUDINARY_URL = "cloudinary://qa-key:qa-secret@mahaveer-local-qa";
+  t.after(() => { process.env.CLOUDINARY_URL = ""; });
+  const upload = t.mock.method(cloudinary.uploader, "upload", async (data, options) => {
+    assert.equal(data, tinyCatalogPng);
+    assert.equal(options.overwrite, false);
+    assert.deepEqual(options.allowed_formats, ["png"]);
+    return { public_id: options.public_id, format: "png", version: 1723456789 };
+  });
+  const definitions = [
+    ["/ops/catalog/refreshments", "refreshments", { name: "Sample image item", stock: 5, price_paise: 1200, active: true }, 200],
+    ["/admin/catalog/doctors", "doctors", { name: "Sample image clinician", qualification: "Example", specialization: "Example", experience_years: 1, consultation_fee_paise: 3500 }, 201],
+    ["/admin/catalog/tests", "tests", { name: "Sample image test", code: "LOCAL-IMG-1", category: "Example", sample_type: "Sample", turnaround_hours: 1, price_paise: 1100 }, 201],
+    ["/admin/catalog/items", "items", { name: "Sample image medicine", sku: "LOCAL-IMG-1", kind: "medicine", unit: "pack", prescription_required: false, selling_price_paise: 900, tax_bps: 0, reorder_level: 1 }, 201],
+  ];
+
+  for (const [path, type, data, status] of definitions) {
+    const record = ok(await call("owner", "post", path, { ...data, image_data: tinyCatalogPng }), status);
+    const url = new URL(record.image_url);
+    assert.equal(url.hostname, "res.cloudinary.com");
+    assert.ok(url.pathname.includes("/mahaveer-local-qa/image/upload/"));
+    assert.ok(url.pathname.includes("/mahaveer/catalog/" + type + "/"));
+    assert.match(url.pathname, /f_auto/);
+    assert.match(url.pathname, /q_auto/);
+
+    let records;
+    if (type === "refreshments") records = ok(await call("receptionist", "get", "/refreshments"));
+    else if (type === "items") records = ok(await call(null, "get", "/public/medicines"));
+    else records = ok(await call(null, "get", "/public/catalog"))[type];
+    assert.equal(records.find((row) => row.id === record.id).image_url, record.image_url);
+  }
+  assert.equal(upload.mock.callCount(), 4);
+  const [path, , data] = definitions[0];
+  const stored = ok(await call("receptionist", "get", "/refreshments")).find((row) => row.name === data.name);
+  upload.mock.mockImplementation(async () => { throw new Error("provider internal error"); });
+  const failure = await call("owner", "put", path + "/" + stored.id, { ...data, stock: 9, image_data: tinyCatalogPng });
+  assert.equal(failure.status, 502);
+  assert.doesNotMatch(failure.body.error, /provider internal/);
+  const after = ok(await call("receptionist", "get", "/refreshments")).find((row) => row.id === stored.id);
+  assert.equal(after.image_url, stored.image_url);
+  assert.equal(after.stock, stored.stock);
+});
+
+test("Owner can update a staff member's page access while the current session is active", async () => {
+  const uid = actors.receptionist.user.id;
+  const access = { patients: "write", appointments: "read", requests: "hidden" };
+  try {
+    assert.equal((await call("owner", "patch", "/admin/users/" + uid, { page_access: { reports: "read" } })).status, 400);
+    assert.equal((await call("receptionist", "patch", "/admin/users/" + uid, { page_access: access })).status, 403);
+    ok(await call("owner", "patch", "/admin/users/" + uid, { page_access: access }));
+    assert.deepEqual(ok(await call("receptionist", "get", "/auth/me")).user.page_access, access);
+    assert.deepEqual((await query("SELECT page_access FROM users WHERE id=$1", [uid]))[0].page_access, access);
+    assert.equal((await call("receptionist", "get", "/requests")).status, 403);
+    assert.equal((await call("receptionist", "get", "/patients")).status, 403);
+    assert.equal((await call("receptionist", "get", "/appointments")).status, 200);
+    assert.equal((await call("receptionist", "post", "/appointments", {})).status, 403);
+    const record = ok(await call("receptionist", "post", "/patients", {
+      name: "Synthetic Write Only", phone: "910000000089", date_of_birth: "1990-02-15",
+      gender: "unspecified", consent: true,
+    }), 201);
+    assert.equal((await call("receptionist", "get", "/patients/" + record.id)).status, 403);
+    assert.equal(ok(await call("owner", "get", "/patients?q=" + record.patient_no)).rows[0].id, record.id);
+    ok(await call("owner", "patch", "/admin/users/" + uid, { page_access: { patients: "read_write" } }));
+    assert.equal((await call("receptionist", "get", "/patients?q=" + record.patient_no)).status, 200);
+  } finally {
+    ok(await call("owner", "patch", "/admin/users/" + uid, { page_access: {} }));
+  }
+});
+
+test("Refreshments, new laboratory tests and new medicines require a photo", async () => {
+  const product = { name: "Synthetic snack", price_paise: 1500, stock: 5, active: true };
+  assert.equal((await call("owner", "post", "/ops/catalog/refreshments", product)).status, 400);
+  const test = { name: "Photo-required test", code: "QA-PHOTO-TEST", category: "Sample", sample_type: "Sample", turnaround_hours: 1, price_paise: 1000 };
+  assert.equal((await call("owner", "post", "/admin/catalog/tests", test)).status, 400);
+  const item = { name: "Photo-required medicine", sku: "QA-PHOTO-MED", kind: "medicine", unit: "pack", prescription_required: false, selling_price_paise: 900, tax_bps: 0, reorder_level: 1 };
+  assert.equal((await call("owner", "post", "/admin/catalog/items", item)).status, 400);
+  const created = ok(await call("owner", "post", "/ops/catalog/refreshments", { ...product, image_url: catalogPhoto }));
+  assert.equal(ok(await call("owner", "put", "/ops/catalog/refreshments/" + created.id, product)).image_url, catalogPhoto);
+  assert.equal((await call("owner", "put", "/ops/catalog/refreshments/" + created.id, { ...product, image_url: "" })).status, 400);
 });

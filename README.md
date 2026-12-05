@@ -25,6 +25,10 @@ In each website folder, run `npm ci`, copy `.env.example` to `.env`, and run `np
 
 Run `npm test` in the backend for the integration checks. They create temporary in-memory fixtures only, independently of your database. The build command in each website is `npm run build`.
 
+## Catalog image uploads
+
+Set `CLOUDINARY_URL` on the API server as `cloudinary://API_KEY:API_SECRET@CLOUD_NAME`. The Admin portal can upload refreshment, doctor, lab test, and medicine images when saving the record. JPG, PNG, and WebP are supported up to 3 MB. The API stores the optimized HTTPS URL in the existing field. The private document store handles patient files separately.
+
 ## Deployment
 
 Read `docs/DEPLOYMENT.md`, `docs/WHATSAPP_SETUP.md`, `docs/SECURITY.md`, `docs/FEATURE_MAP.md` and `docs/VALIDATION.md`. The separate database package contains all versioned migrations, a fresh-install SQL script, table list and DBeaver instructions.

@@ -1,3 +1,4 @@
+import { canUsePage, hasPageOverrides, requirePage } from "./staff-page-access.js";
 import express from "express";
 import { query, transaction } from "./db.js";
 import {
@@ -314,6 +315,10 @@ R.post(
         patient_id: id.nullable().optional(),
       })
       .parse(req.body);
+    if (hasPageOverrides(req.user) && req.user.role !== "patient") {
+      if (v.purpose === "supplier_bill") requirePage(req, "purchases", "write");
+      if (v.purpose === "lab_attachment") requirePage(req, "lab-exchange", "write");
+    }
     if (!(await consumeLimit("upload:" + req.user.id, 30, 60)))
       fail(429, "Upload limit reached. Try later.");
     let patientId = v.patient_id || null;
@@ -367,6 +372,12 @@ R.get(
       id.parse(req.params.id),
     ]);
     if (!d) fail(404, "Document not found.");
+    if (hasPageOverrides(req.user) && req.user.role !== "patient") {
+      if (d.purpose === "supplier_bill") requirePage(req, "purchases", "read");
+      if (d.purpose === "lab_attachment") requirePage(req, "lab-exchange", "read");
+      if (d.purpose === "prescription" && !canUsePage(req.user, "orders", "read"))
+        requirePage(req, "pharmacy", "read");
+    }
     if (req.user.role === "patient") {
       if (
         Number(d.patient_id) !== Number(req.user.patient_id) ||

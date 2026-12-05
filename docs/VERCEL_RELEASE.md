@@ -10,7 +10,7 @@ The database already has 55 base tables, 3 views, and 5 recorded migrations (con
 
 1. **Rotate your DigitalOcean database password first.** The original value was exposed in a chat. Update your DBeaver connection and any existing backend secrets. Create a new random `AUTH_SECRET` also if it was previously reused/exposed.
 2. In DigitalOcean Database > Overview > Connection Details, copy the **new** PostgreSQL connection URI for `defaultdb`. For Standard Edition, download the cluster's CA certificate.
-3. Update backend source patch; make sure Vercel project's **Root Directory** points to the `backend` directory **if** your Git repo has that directory wrapper. If repository root itself is already the backend contents, use `/` instead. Set Node.js 24 (or a current supported Node 22+ version). Framework auto-detected Express; no legacy `builds` configuration. Redeploy only after saving environment variables.
+3. Apply `backend/sql/006_staff_page_access.sql` before deploying the V6 backend. Update backend source; make sure Vercel project's **Root Directory** points to the `backend` directory **if** your Git repo has that directory wrapper. If repository root itself is already the backend contents, use `/` instead. Set Node.js 24 (or a current supported Node 22+ version). Framework auto-detected Express; no legacy `builds` configuration. Redeploy only after saving environment variables.
 4. Check public backend `/` returns JSON API metadata. Check `/api/health` returns `{"status":"ok"}`. If `/` gives a function 500, inspect **Vercel > backend project > Logs > Runtime Logs** for the first startup exception. If only `/api/health` returns 500, investigate DB TLS, IP firewall, hostname, connection or permissions.
 5. Apply each frontend patch and set `VITE_API_URL=/api` (or remove it to use the shipped `/api` default); rebuild/redeploy each. **Do not set `VITE_API_URL` to the direct backend `vercel.app` URL.** Open each frontend's own `/api/health` URL to verify its reverse proxy.
 6. Check database initially has an owner login. If `SELECT COUNT(*) FROM users WHERE role='owner';` returns zero, run the original backend's `npm run bootstrap` **once** from a trusted local shell with `DATABASE_URL`, `DB_SSL=true`, certificate settings and `OWNER_NAME`, `OWNER_EMAIL`, `OWNER_PASSWORD` (12+ chars). Remove `OWNER_*` secrets afterwards; never put owner passwords in client `VITE_` variables. The deployment patch does not create an arbitrary owner/password.
@@ -35,6 +35,7 @@ Only add the following to **Mahaveer Backend** project (Production deployment en
 | `TRUST_PROXY` | `true` for trusted Vercel reverse proxy access |
 | `DB_POOL_MAX` | `2` — fewer connections per Vercel function instance; monitor PG limits |
 | `CRON_SECRET` | Optional separate random 32+ character value for authenticated maintenance endpoint |
+| `CLOUDINARY_URL` | Public catalog image upload credential in the format `cloudinary://API_KEY:API_SECRET@CLOUD_NAME` |
 
 If using **DigitalOcean Advanced Edition** with a system-trusted CA, `DB_CA_BASE64` may be omitted. For **Standard Edition**, use your downloaded CA, not `rejectUnauthorized: false`.
 
@@ -80,7 +81,7 @@ All other backend-only secrets and database URLs **must not** go to frontends. V
 | `GET https://mahaveer-polyclinic-staff.vercel.app/api/health` | Same JSON through staff proxy |
 | `GET https://mahaveer-polyclinic-admin.vercel.app/api/health` | Same JSON through admin proxy |
 | `SELECT COUNT(*) FROM users WHERE role='owner'` | `>=1` before expecting staff/owner login |
-| `SELECT * FROM schema_migrations ORDER BY version` | Versions `001` to `005` |
+| `SELECT * FROM schema_migrations ORDER BY version` | Versions `001` to `006` |
 
 After health passes, verify real login/logout/CSRF, role restrictions, patient registration/OTP (if WhatsApp configured), doctor/slot creation, duplicate-slot rejection, appointment/partial and full payment, report approval by two distinct reviewers, stock purchase, pharmacy sales, documents and CSV export. Settle paid test transactions safely. For any 500, inspect Vercel runtime logs and database connectivity; only public GETs were checked here, no live credentials were used.
 

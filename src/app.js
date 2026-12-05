@@ -1,3 +1,5 @@
+import { staffPageAccess, pageAccessSchema, validatePageAccess, canUsePage, hasPageOverrides } from "./staff-page-access.js";
+import { applyCatalogImage } from "./catalog-images.js";
 import { isQaPatient, qaFixturePattern } from "./qa-catalog.js";
 import {
   bookVisit,
@@ -140,7 +142,7 @@ const publicLimit = rateLimit({
   legacyHeaders: false,
   message: { error: "Too many requests. Please try again later." },
 });
-app.use("/api", authenticate);
+app.use("/api", authenticate, staffPageAccess);
 app.use("/api", advanced);
 const R = express.Router();
 app.use("/api", R);
@@ -186,6 +188,7 @@ R.post(
         role: u.role,
         must_change_password: u.must_change_password,
         last_login_at: u.last_login_at,
+        page_access: u.page_access,
       },
       csrfToken: csrfFor(t),
     });
@@ -347,6 +350,17 @@ R.get(
     data.programs = await query("SELECT * FROM care_programs ORDER BY id");
     data.items = await query("SELECT * FROM inventory_summary ORDER BY name");
     data.suppliers = await query("SELECT * FROM suppliers ORDER BY name");
+    if (hasPageOverrides(req.user)) {
+      const allow = (pages, action) => pages.some((page) => canUsePage(req.user, page, action));
+      if (!allow(["inventory"], "read")) {
+        data.items = allow(["appointments", "inventory", "purchases", "pharmacy"], "write")
+          ? data.items.filter((item) => item.active).map(({ id, name, sku, kind, active, tax_bps, prescription_required, selling_price_paise }) => ({ id, name, sku, kind, active, tax_bps, prescription_required, selling_price_paise }))
+          : [];
+      }
+      if (!allow(["inventory", "purchases"], "write")) data.suppliers = [];
+      if (!allow(["lab", "lab-exchange"], "read") && !allow(["lab"], "write")) data.tests = [];
+      if (!allow(["appointments", "patients", "lab", "pharmacy"], "write")) data.referrers = [];
+    }
     res.json(data);
   }),
 );
@@ -574,26 +588,27 @@ R.get(
     const clinical = ["owner", "doctor", "physio"].includes(req.user.role),
       finance = ["owner", "receptionist", "accountant"].includes(req.user.role);
     const data = { patient: p };
-    if (finance || clinical)
+    const allowed = (page) => !hasPageOverrides(req.user) || canUsePage(req.user, page, "read");
+    if ((finance || clinical) && allowed("appointments"))
       data.appointments = await query(
         "SELECT a.*,s.starts_at,d.name AS doctor_name FROM appointments a JOIN doctor_slots s ON s.id=a.slot_id JOIN doctors d ON d.id=s.doctor_id WHERE a.patient_id=$1 ORDER BY s.starts_at DESC",
         [pid],
       );
-    if (clinical)
+    if (clinical && allowed("appointments"))
       data.encounters = await query(
         "SELECT e.*,d.name AS doctor_name FROM encounters e JOIN doctors d ON d.id=e.doctor_id WHERE e.patient_id=$1 ORDER BY e.created_at DESC",
         [pid],
       );
-    if (clinical || req.user.role === "pharmacy")
+    if ((clinical || req.user.role === "pharmacy") && allowed("pharmacy"))
       data.prescriptions = await prescriptionList("WHERE p.patient_id=$1", [
         pid,
       ]);
-    if (clinical || ["lab", "lab_manager"].includes(req.user.role))
+    if ((clinical || ["lab", "lab_manager"].includes(req.user.role)) && allowed("lab"))
       data.lab_orders = await query(
         "SELECT l.*,d.name AS doctor_name FROM lab_orders l LEFT JOIN doctors d ON d.id=l.doctor_id WHERE patient_id=$1 ORDER BY l.id DESC",
         [pid],
       );
-    if (finance || ["pharmacy", "lab", "lab_manager"].includes(req.user.role))
+    if ((finance || ["pharmacy", "lab", "lab_manager"].includes(req.user.role)) && allowed("billing"))
       data.invoices = await query(
         `SELECT * FROM invoice_balances WHERE patient_id=$1 ${req.user.role === "pharmacy" ? "AND kind='pharmacy'" : ["lab", "lab_manager"].includes(req.user.role) ? "AND kind='lab'" : ""} ORDER BY id DESC`,
         [pid],
@@ -628,7 +643,7 @@ R.get(
     if (["doctor", "physio"].includes(req.user.role))
       conditions.push(`s.doctor_id=${add((await doctorId(req.user)) || 0)}`);
     const rows = await query(
-      `SELECT a.*,s.starts_at,s.ends_at,d.name AS doctor_name,d.id AS doctor_id,d.specialization,p.patient_no,COALESCE(p.name,a.requested_name) AS patient_name FROM appointments a JOIN doctor_slots s ON s.id=a.slot_id JOIN doctors d ON d.id=s.doctor_id LEFT JOIN patients p ON p.id=a.patient_id ${conditions.length ? "WHERE " + conditions.join(" AND ") : ""} ORDER BY s.starts_at DESC LIMIT 200`,
+      `SELECT a.*,s.starts_at,s.ends_at,d.name AS doctor_name,d.id AS doctor_id,d.specialization,p.patient_no,i.id AS invoice_id,COALESCE(p.name,a.requested_name) AS patient_name FROM appointments a JOIN doctor_slots s ON s.id=a.slot_id JOIN doctors d ON d.id=s.doctor_id LEFT JOIN patients p ON p.id=a.patient_id LEFT JOIN invoices i ON i.appointment_id=a.id ${conditions.length ? "WHERE " + conditions.join(" AND ") : ""} ORDER BY s.starts_at DESC LIMIT 200`,
       params,
     );
     res.json(rows);
@@ -1172,10 +1187,10 @@ R.get(
   A(async (req, res) => {
     const items = await query("SELECT * FROM inventory_summary ORDER BY name");
     const batches = await query(
-      "SELECT b.*,i.name,s.name AS supplier_name FROM inventory_batches b JOIN inventory_items i ON i.id=b.item_id LEFT JOIN suppliers s ON s.id=b.supplier_id ORDER BY b.expires_on",
+      "SELECT b.*,i.name,i.sku,i.image_url,s.name AS supplier_name FROM inventory_batches b JOIN inventory_items i ON i.id=b.item_id LEFT JOIN suppliers s ON s.id=b.supplier_id ORDER BY b.expires_on",
     );
     const movements = await query(
-      "SELECT m.*,i.name,b.batch_no,u.name AS actor FROM stock_movements m JOIN inventory_batches b ON b.id=m.batch_id JOIN inventory_items i ON i.id=b.item_id JOIN users u ON u.id=m.created_by ORDER BY m.id DESC LIMIT 100",
+      "SELECT m.*,i.name,i.sku,i.image_url,b.batch_no,u.name AS actor FROM stock_movements m JOIN inventory_batches b ON b.id=m.batch_id JOIN inventory_items i ON i.id=b.item_id JOIN users u ON u.id=m.created_by ORDER BY m.id DESC LIMIT 100",
     );
     res.json({ items, batches, movements });
   }),
@@ -1563,7 +1578,7 @@ R.get(
   A(async (req, res) =>
     res.json(
       await query(
-        "SELECT id,name,email,role,active,must_change_password,created_at FROM users ORDER BY id",
+        "SELECT id,name,email,role,active,must_change_password,created_at,page_access FROM users WHERE role<>'patient' ORDER BY id",
       ),
     ),
   ),
@@ -1581,14 +1596,16 @@ R.post(
           .transform((s) => s.toLowerCase()),
         password: z.string().min(12).max(200),
         role: z.enum(operations),
+        page_access: pageAccessSchema.default({}),
       }),
       req,
     );
+    validatePageAccess(v.role, v.page_access);
     const [u] = await query(
-      "INSERT INTO users(name,email,password_hash,role) VALUES($1,$2,$3,$4) RETURNING id,name,email,role,active",
-      [v.name, v.email, hashPassword(v.password), v.role],
+      "INSERT INTO users(name,email,password_hash,role,page_access) VALUES($1,$2,$3,$4,$5) RETURNING id,name,email,role,active,page_access",
+      [v.name, v.email, hashPassword(v.password), v.role, v.page_access],
     );
-    await audit({ query }, req.user, "create", "user", u.id, { role: u.role });
+    await audit({ query }, req.user, "create", "user", u.id, { role: u.role, page_access: u.page_access });
     res.status(201).json(u);
   }),
 );
@@ -1601,6 +1618,7 @@ R.patch(
         z.object({
           active: z.boolean().optional(),
           role: z.enum(operations).optional(),
+          page_access: pageAccessSchema.optional(),
           password: z.string().min(12).max(200).optional(),
         }),
         req,
@@ -1616,22 +1634,28 @@ R.patch(
         [uid],
       );
       if (!old) fail(404, "User not found.");
+      if (old.role === "patient") fail(400, "Manage patient accounts in the patient registry.");
+      const role = v.role || old.role;
+      const pageAccess = v.page_access ?? (role === old.role ? old.page_access : {});
+      validatePageAccess(role, pageAccess);
       if (v.role && v.role !== old.role)
         await db.query("UPDATE doctors SET user_id=NULL WHERE user_id=$1", [
           uid,
         ]);
       await db.query(
-        "UPDATE users SET active=$1,role=$2,password_hash=$3,must_change_password=$4 WHERE id=$5",
+        "UPDATE users SET active=$1,role=$2,password_hash=$3,must_change_password=$4,page_access=$5 WHERE id=$6",
         [
           v.active ?? old.active,
-          v.role || old.role,
+          role,
           v.password ? hashPassword(v.password) : old.password_hash,
           v.password ? true : old.must_change_password,
+          pageAccess,
           uid,
         ],
       );
-      await db.query("DELETE FROM sessions WHERE user_id=$1", [uid]);
-      await audit(db, req.user, "update", "user", uid);
+      if (v.password || role !== old.role || v.active === false)
+        await db.query("DELETE FROM sessions WHERE user_id=$1", [uid]);
+      await audit(db, req.user, "update", "user", uid, { role, page_access: pageAccess });
     });
     res.json({ ok: true });
   }),
@@ -1807,6 +1831,7 @@ async function catalogWrite(req, res) {
   const def = catalogs[req.params.type];
   if (!def) fail(404, "Catalog not found.");
   const v = parse(def.schema, req);
+  const recordId = req.params.id ? id.parse(req.params.id) : null;
   if (req.params.type === "doctors" && v.user_id) {
     const [u] = await query(
       "SELECT role FROM users WHERE id=$1 AND active=true",
@@ -1815,11 +1840,12 @@ async function catalogWrite(req, res) {
     if (!u || !["doctor", "physio"].includes(u.role))
       fail(400, "Link an active doctor or physiotherapist user.");
   }
+  await applyCatalogImage(req.params.type, def.table, v, req.body, recordId);
   const keys = Object.keys(v),
     values = Object.values(v);
   let rows;
   if (req.params.id) {
-    values.push(id.parse(req.params.id));
+    values.push(recordId);
     rows = await query(
       `UPDATE ${def.table} SET ${keys.map((k, i) => `${k}=$${i + 1}`).join(",")} WHERE id=$${values.length} RETURNING *`,
       values,

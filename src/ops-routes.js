@@ -1,3 +1,5 @@
+import { canUsePage, hasPageOverrides } from "./staff-page-access.js";
+import { applyCatalogImage } from "./catalog-images.js";
 import express from "express";
 import { query, transaction } from "./db.js";
 import {
@@ -67,7 +69,8 @@ R.get(
   A(async (req, res) => {
     const data = {};
     if (
-      ["owner", "receptionist", "lab", "lab_manager"].includes(req.user.role)
+      ["owner", "receptionist", "lab", "lab_manager"].includes(req.user.role) &&
+      (!hasPageOverrides(req.user) || canUsePage(req.user, "lab", "read") || canUsePage(req.user, "lab-exchange", "read"))
     ) {
       data.partners = await query("SELECT * FROM lab_partners ORDER BY name");
       data.collection_slots = await query(
@@ -77,7 +80,7 @@ R.get(
         "SELECT p.*,t.name AS test_name,l.name AS partner_name FROM lab_partner_prices p JOIN lab_tests t ON t.id=p.test_id JOIN lab_partners l ON l.id=p.partner_id",
       );
     }
-    if (["owner", "receptionist"].includes(req.user.role))
+    if (["owner", "receptionist"].includes(req.user.role) && canUsePage(req.user, "refreshments", "read"))
       data.refreshments = await query(
         "SELECT * FROM refreshments ORDER BY name",
       );
@@ -170,12 +173,14 @@ const extraCatalog = {
 async function writeCatalog(req, res) {
   const def = extraCatalog[req.params.type];
   if (!def) fail(404, "Catalog not found.");
-  const v = def.schema.parse(req.body),
-    keys = Object.keys(v),
+  const v = def.schema.parse(req.body);
+  const recordId = req.params.id ? id.parse(req.params.id) : null;
+  await applyCatalogImage(req.params.type, def.table, v, req.body, recordId);
+  const keys = Object.keys(v),
     values = Object.values(v);
   let sql = `INSERT INTO ${def.table}(${keys.join(",")}) VALUES(${keys.map((_, i) => "$" + (i + 1)).join(",")}) RETURNING *`;
   if (req.params.id) {
-    values.push(id.parse(req.params.id));
+    values.push(recordId);
     sql = `UPDATE ${def.table} SET ${keys.map((k, i) => k + "=$" + (i + 1)).join(",")} WHERE id=$${values.length} RETURNING *`;
   }
   const [r] = await query(sql, values);
@@ -834,7 +839,7 @@ R.get(
       to = date.parse(req.query.to || dayIST());
     if (from > to) fail(400, "Invalid date range.");
     const sales = await query(
-      "SELECT i.kind,COALESCE(sum(CASE WHEN p.kind='refund' THEN -p.amount_paise ELSE p.amount_paise END),0) AS received_paise,count(*) AS transactions FROM payments p JOIN invoices i ON i.id=p.invoice_id WHERE (p.created_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $1 AND $2 GROUP BY i.kind ORDER BY i.kind",
+      "SELECT i.kind,COALESCE(sum(CASE WHEN p.kind='refund' THEN -p.amount_paise ELSE p.amount_paise END),0) AS received_paise,COALESCE(sum(p.amount_paise) FILTER (WHERE p.kind='payment'),0) AS collected_paise,count(*) AS transactions FROM payments p JOIN invoices i ON i.id=p.invoice_id WHERE (p.created_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $1 AND $2 GROUP BY i.kind ORDER BY i.kind",
       [from, to],
     );
     const trend = await query(

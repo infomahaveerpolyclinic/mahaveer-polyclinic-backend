@@ -16,6 +16,7 @@
     "check:env": "node scripts/check-production-env.mjs"
   },
   "dependencies": {
+    "cloudinary": "2.11.0",
     "cookie-parser": "1.4.7",
     "cors": "2.8.6",
     "dotenv": "16.6.1",
