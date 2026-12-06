@@ -473,7 +473,10 @@ R.get(
   A(async (req, res) =>
     res.json(
       await query(
-        "SELECT c.quantity,i.id,i.name,i.selling_price_paise,i.tax_bps,i.sellable_stock,i.image_url,i.prescription_required FROM patient_cart c JOIN inventory_summary i ON i.id=c.item_id WHERE c.patient_id=$1 AND ($2::boolean OR (i.sku !~* $3 AND i.name !~* $3)) ORDER BY i.name",
+        `SELECT c.quantity,i.id,i.name,i.selling_price_paise,i.tax_bps,i.image_url,i.prescription_required,
+                CASE WHEN i.active AND i.kind='medicine' THEN i.sellable_stock ELSE 0 END AS sellable_stock
+         FROM patient_cart c JOIN inventory_summary i ON i.id=c.item_id
+         WHERE c.patient_id=$1 AND ($2::boolean OR (i.sku !~* $3 AND i.name !~* $3)) ORDER BY i.name`,
         [pid(req), isQaPatient(req.user), qaFixturePattern],
       ),
     ),
@@ -517,7 +520,10 @@ R.get(
   A(async (req, res) =>
     res.json(
       await query(
-        "SELECT i.id,i.name,i.generic_name,i.image_url,i.selling_price_paise,i.sellable_stock FROM patient_wishlist w JOIN inventory_summary i ON i.id=w.item_id WHERE w.patient_id=$1 AND ($2::boolean OR (i.sku !~* $3 AND i.name !~* $3))",
+        `SELECT i.id,i.name,i.generic_name,i.image_url,i.selling_price_paise,
+                CASE WHEN i.active AND i.kind='medicine' THEN i.sellable_stock ELSE 0 END AS sellable_stock
+         FROM patient_wishlist w JOIN inventory_summary i ON i.id=w.item_id
+         WHERE w.patient_id=$1 AND ($2::boolean OR (i.sku !~* $3 AND i.name !~* $3))`,
         [pid(req), isQaPatient(req.user), qaFixturePattern],
       ),
     ),

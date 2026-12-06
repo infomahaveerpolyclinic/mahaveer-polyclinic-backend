@@ -67,6 +67,7 @@ const writes = [
   [/^\/purchases\/[^/]+\/payments$/, "purchases"],
   [/^\/lab-orders\/[^/]+\/(sample-events|report-document)$/, "lab-exchange"],
   [/^\/refreshments\/sales$/, "refreshments"],
+  [/^\/ops\/catalog\/refreshments$/, "refreshments"],
   [/^\/ops\/expenses$/, "insights"],
   [/^\/alerts\/[^/]+\/read$/, "alerts"],
   [/^\/appointments(?:\/[^/]+)?$/, "appointments"],

@@ -171,29 +171,41 @@ const extraCatalog = {
   },
 };
 async function writeCatalog(req, res) {
-  const def = extraCatalog[req.params.type];
+  const type = req.params.type ?? "refreshments";
+  const def = extraCatalog[type];
   if (!def) fail(404, "Catalog not found.");
   const v = def.schema.parse(req.body);
   const recordId = req.params.id ? id.parse(req.params.id) : null;
-  await applyCatalogImage(req.params.type, def.table, v, req.body, recordId);
+  const expectedStock = type === "refreshments" && recordId
+    ? z.number().int().nonnegative().optional().parse(req.body.expected_stock)
+    : undefined;
+  await applyCatalogImage(type, def.table, v, req.body, recordId);
   const keys = Object.keys(v),
     values = Object.values(v);
   let sql = `INSERT INTO ${def.table}(${keys.join(",")}) VALUES(${keys.map((_, i) => "$" + (i + 1)).join(",")}) RETURNING *`;
   if (req.params.id) {
     values.push(recordId);
-    sql = `UPDATE ${def.table} SET ${keys.map((k, i) => k + "=$" + (i + 1)).join(",")} WHERE id=$${values.length} RETURNING *`;
+    sql = `UPDATE ${def.table} SET ${keys.map((k, i) => k + "=$" + (i + 1)).join(",")} WHERE id=$${values.length}`;
+    if (expectedStock !== undefined) {
+      values.push(expectedStock);
+      sql += ` AND stock=$${values.length}`;
+    }
+    sql += " RETURNING *";
   }
   const [r] = await query(sql, values);
+  if (!r && expectedStock !== undefined && (await query("SELECT 1 FROM refreshments WHERE id=$1", [recordId])).length)
+    fail(409, "Stock changed while you were editing. Reopen this product to use the latest count.");
   if (!r) fail(404, "Record not found.");
   await alert(
     { query },
-    req.params.type === "partners" ? "lab_partner_added" : "catalog_updated",
-    req.params.type,
+    type === "partners" ? "lab_partner_added" : "catalog_updated",
+    type,
     r.id,
   );
-  await audit({ query }, req.user, "catalog_update", req.params.type, r.id);
+  await audit({ query }, req.user, "catalog_update", type, r.id);
   res.json(r);
 }
+R.post("/ops/catalog/refreshments", roles("owner", "receptionist"), A(writeCatalog));
 R.post("/ops/catalog/:type", roles("owner"), A(writeCatalog));
 R.put("/ops/catalog/:type/:id", roles("owner"), A(writeCatalog));
 R.post(
@@ -722,9 +734,50 @@ R.get(
     ),
   ),
 );
+R.get(
+  "/refreshments/overview",
+  roles("owner"),
+  A(async (req, res) => {
+    const to = date.parse(req.query.to || dayIST());
+    const from = date.parse(req.query.from || to.slice(0, 8) + "01");
+    if (from > to) fail(400, "Invalid date range.");
+    // Sold units come from recorded line quantities. Revenue uses the price at sale.
+    const [report] = await query(
+      `WITH period AS (
+         SELECT ($1::date::timestamp AT TIME ZONE 'Asia/Kolkata') AS starts,
+                (($2::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata') AS ends
+       ), sales AS (
+         SELECT i.id, i.total_paise FROM invoices i CROSS JOIN period p
+         WHERE i.kind='refreshment' AND i.voided_at IS NULL
+           AND i.created_at >= p.starts AND i.created_at < p.ends
+       ), quantities AS (
+         SELECT r.refreshment_id, SUM(r.quantity) AS units_sold
+         FROM refreshment_sale_items r JOIN sales s ON s.id=r.invoice_id
+         GROUP BY r.refreshment_id
+       ), inventory AS (
+         SELECT r.*, COALESCE(q.units_sold, 0) AS units_sold
+         FROM refreshments r LEFT JOIN quantities q ON q.refreshment_id=r.id
+       ), cashflow AS (
+         SELECT COALESCE(SUM(t.amount_paise) FILTER (WHERE t.kind='payment'), 0) AS collected_paise,
+                COALESCE(SUM(t.amount_paise) FILTER (WHERE t.kind='refund'), 0) AS refunded_paise
+         FROM payments t JOIN invoices i ON i.id=t.invoice_id CROSS JOIN period p
+         WHERE i.kind='refreshment' AND t.created_at >= p.starts AND t.created_at < p.ends
+       )
+       SELECT COALESCE((SELECT json_agg(r ORDER BY r.active DESC, r.name, r.id) FROM inventory r), '[]'::json) AS products,
+              (SELECT COUNT(*) FROM sales) AS sale_count,
+              (SELECT COALESCE(SUM(total_paise), 0) FROM sales)::bigint AS gross_sales_paise,
+              (SELECT COALESCE(SUM(units_sold), 0) FROM quantities)::bigint AS units_sold,
+              (SELECT COALESCE(SUM(stock), 0) FROM inventory WHERE active)::bigint AS stock_on_hand,
+              cashflow.collected_paise::bigint, cashflow.refunded_paise::bigint
+       FROM cashflow`,
+      [from, to],
+    );
+    res.json({ from, to, ...report });
+  }),
+);
 R.post(
   "/refreshments/sales",
-  roles("owner", "receptionist"),
+  roles("receptionist"),
   A(async (req, res) => {
     const v = z
       .object({

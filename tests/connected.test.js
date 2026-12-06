@@ -755,7 +755,7 @@ test("refreshment retries reserve one invoice and decrement stock once for both 
 
     const results = await Promise.all([
       call("receptionist", "post", endpoint, sale),
-      call("owner", "post", endpoint, sale),
+      call("receptionist", "post", endpoint, sale),
     ]);
     assert.deepEqual(results.map((r) => r.status).sort(), [201, 409]);
     const invoice = results.find((r) => r.status === 201).body;
@@ -763,6 +763,44 @@ test("refreshment retries reserve one invoice and decrement stock once for both 
     assert.equal((await query("SELECT stock FROM refreshments WHERE id=$1", [item.id]))[0].stock, 3);
     assert.deepEqual(await query("SELECT invoice_id FROM refreshment_sale_items WHERE refreshment_id=$1", [item.id]), [{ invoice_id: invoice.id }]);
     assert.equal(Number((await query("SELECT count(*) AS n FROM payments WHERE invoice_id=$1", [invoice.id]))[0].n), price ? 1 : 0);
+  }
+});
+test("Reception adds and sells refreshments while owner stock and sales reconcile", async () => {
+  const catalog = "/ops/catalog/refreshments";
+  const overview = "/refreshments/overview";
+  const product = { name: "Counter permissions fixture", price_paise: 2500, stock: 8, active: true, image_url: catalogPhoto };
+  const staffId = actors.receptionist.user.id;
+  ok(await call("owner", "patch", "/admin/users/" + staffId, { page_access: { refreshments: "read" } }));
+  try {
+    assert.equal((await call("receptionist", "post", catalog, product)).status, 403);
+    ok(await call("owner", "patch", "/admin/users/" + staffId, { page_access: { refreshments: "write" } }));
+    assert.equal((await call("receptionist", "get", "/refreshments")).status, 403);
+    const row = ok(await call("receptionist", "post", catalog, product));
+    assert.equal(row.image_url, catalogPhoto);
+    assert.equal((await call("receptionist", "put", catalog + "/" + row.id, product)).status, 403);
+    assert.equal((await call("receptionist", "get", overview)).status, 403);
+    const readReport = async () => ok(await call("owner", "get", overview));
+    const before = await readReport();
+    assert.equal(before.products.find((p) => p.id === row.id).stock, 8);
+    const sale = { items: [{ id: row.id, quantity: 3 }], method: "cash", idempotency_key: randomUUID() };
+    assert.equal((await call("owner", "post", "/refreshments/sales", sale)).status, 403);
+    ok(await call("receptionist", "post", "/refreshments/sales", sale), 201);
+    const after = await readReport();
+    assert.equal(after.units_sold, before.units_sold + 3);
+    assert.equal(after.sale_count, before.sale_count + 1);
+    assert.equal(after.gross_sales_paise, before.gross_sales_paise + 7500);
+    assert.equal(after.collected_paise, before.collected_paise + 7500);
+    assert.equal(after.stock_on_hand, before.stock_on_hand - 3);
+    const recorded = after.products.find((p) => p.id === row.id);
+    assert.equal(recorded.stock, 5);
+    assert.equal(recorded.units_sold, 3);
+    assert.equal((await call("owner", "put", catalog + "/" + row.id, { ...product, expected_stock: 8 })).status, 409);
+    ok(await call("owner", "put", catalog + "/" + row.id, { ...product, stock: 5, active: false, expected_stock: 5 }));
+    assert.equal((await readReport()).products.find((p) => p.id === row.id).units_sold, 3);
+    assert.equal(ok(await call("owner", "get", overview + "?from=2000-01-01&to=2000-01-02")).units_sold, 0);
+    assert.equal((await call("owner", "get", overview + "?from=2000-01-02&to=2000-01-01")).status, 400);
+  } finally {
+    ok(await call("owner", "patch", "/admin/users/" + staffId, { page_access: {} }));
   }
 });
 test("doctor buyer discount is server controlled and tracked separately from referral", async () => {
@@ -1453,7 +1491,7 @@ test("Cloudinary catalog uploads retain URL-only support and require valid confi
   assert.equal(existing.image_url, imageUrl);
   assert.equal((await call("owner", "post", path, { ...body, image_data: "data:image/png;base64,SGVsbG8=" })).status, 400);
   assert.equal((await call("owner", "post", path, { ...body, image_data: "data:image/png;base64," + "A".repeat(4 * 1024 * 1024 + 16) })).status, 413);
-  assert.equal((await call("receptionist", "post", path, { ...body, image_data: tinyCatalogPng })).status, 403);
+  assert.equal((await call("inventory", "post", path, { ...body, image_data: tinyCatalogPng })).status, 403);
   assert.equal(upload.mock.callCount(), 0);
 });
 
