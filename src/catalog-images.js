@@ -19,25 +19,63 @@ function uploadConfig() {
   }
 }
 
+async function readUploadResponse(response) {
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message = [response.headers.get("x-cld-error"), payload?.error?.message]
+      .filter((part) => typeof part === "string")
+      .join(" ");
+    // Only classified values may leave this function. Provider errors can echo credential details.
+    let reason = "provider_rejection";
+    if (/unknown api[ _-]?key|invalid api[ _-]?key|api[ _-]?key not found/i.test(message))
+      reason = "unknown_api_key";
+    else if (/cloud[ _-]?name.*disabled|cloud.*not active/i.test(message))
+      reason = "disabled_cloud";
+    else if (/cloud[ _-]?name.*not found|unknown cloud|invalid cloud[ _-]?name/i.test(message))
+      reason = "unknown_cloud";
+    else if (/invalid signature|invalid api[ _-]?secret|invalid credentials/i.test(message))
+      reason = "invalid_credentials";
+    else if (/ip address|ip restriction|ip allowlist|ip whitelist/i.test(message))
+      reason = "ip_restriction";
+    else if (/must supply api[ _-]?key|missing.*api[ _-]?key|authorization required/i.test(message))
+      reason = "missing_authentication";
+    return { status: response.status, reason };
+  }
+  return { status: response.status, image: payload, reason: "unexpected_response" };
+}
+
 async function uploadImage(config, buffer, format, publicId) {
   const form = new FormData();
   form.set("file", new Blob([buffer], { type: "image/" + format }), "catalog." + formats[format]);
-  form.set("public_id", publicId);
-  form.set("overwrite", "false");
-  form.set("allowed_formats", formats[format]);
+  const parameters = { public_id: publicId, overwrite: "false", allowed_formats: formats[format] };
+  for (const [name, value] of Object.entries(parameters)) form.set(name, value);
   const endpoint = `${config.apiOrigin}/v1_1/${config.cloudName}/image/upload`;
-  const response = await fetch(endpoint, {
+  const request = {
     method: "POST",
-    headers: { authorization: config.authorization },
     body: form,
     redirect: "error",
     signal: AbortSignal.timeout(10_000),
-  });
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
-    return { status: response.status };
-  }
-  return { status: response.status, image: await response.json().catch(() => null) };
+  };
+  const basic = await readUploadResponse(await fetch(endpoint, {
+    ...request,
+    headers: { authorization: config.authorization },
+  }));
+  if (
+    basic.status !== 401 ||
+    ["unknown_api_key", "disabled_cloud", "unknown_cloud", "ip_restriction"].includes(basic.reason)
+  ) return basic;
+
+  // A signed retry can authenticate even when a proxy drops Basic Auth.
+  const timestamp = Math.floor(Date.now() / 1000);
+  const signature = cloudinary.utils.api_sign_request(
+    { ...parameters, timestamp },
+    config.apiSecret,
+  );
+  form.set("timestamp", String(timestamp));
+  form.set("api_key", config.apiKey);
+  form.set("signature", signature);
+  const signed = await readUploadResponse(await fetch(endpoint, request));
+  return { ...signed, basicStatus: basic.status, basicReason: basic.reason };
 }
 
 function matchesFormat(buffer, format) {
@@ -80,7 +118,7 @@ export async function catalogImageUrl(type, currentUrl, imageData) {
     console.warn("Catalog image upload", { type, reason: timeout ? "timeout" : "connection" });
     fail(502, "Could not reach Cloudinary. Try again or use an HTTPS image URL.");
   }
-  const { status, image } = result;
+  const { status, image, reason, basicStatus, basicReason } = result;
   // Existing content-addressed assets can be reused without requiring a new version.
   const reportedFormat = image?.format === "jpeg" ? "jpg" : image?.format;
   const deliveryFormat = reportedFormat ?? (image?.existing === true ? formats[format] : undefined);
@@ -109,10 +147,21 @@ export async function catalogImageUrl(type, currentUrl, imageData) {
   console.warn("Catalog image upload", {
     type,
     providerStatus: status,
-    reason: image ? "unexpected_response" : "provider_rejection",
+    reason,
+    cloudName: config.cloudName,
+    apiHost: new URL(config.apiOrigin).hostname,
+    keyEnding: config.apiKey.length >= 8 ? config.apiKey.slice(-4) : undefined,
+    basicStatus,
+    basicReason,
   });
+  if (reason === "unknown_api_key" || reason === "invalid_credentials")
+    fail(502, `Cloudinary rejected the credentials (HTTP ${status}). Check the key and secret in the Backend Production CLOUDINARY_URL.`);
+  if (reason === "unknown_cloud" || reason === "disabled_cloud")
+    fail(502, `Cloudinary could not use the product environment (HTTP ${status}). Check the cloud name and account status.`);
+  if (reason === "ip_restriction")
+    fail(502, `Cloudinary rejected the backend network (HTTP ${status}). Check the Cloudinary IP access settings.`);
   if ([401, 403, 404].includes(status))
-    fail(502, "Cloudinary refused the upload. Check the backend's CLOUDINARY_URL and that the Cloudinary key can upload images.");
+    fail(502, `Cloudinary refused the upload (HTTP ${status}). Check the Backend Production CLOUDINARY_URL and image upload permission.`);
   if (status === 400 || status === 413)
     fail(400, "Cloudinary rejected the image. Choose a valid JPG, PNG or WebP image up to 3 MB.");
   if ([420, 429].includes(status))

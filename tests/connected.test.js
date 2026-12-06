@@ -2,7 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import request from "supertest";
 import { readFile, readdir } from "node:fs/promises";
-import { randomUUID, createHmac } from "node:crypto";
+import { randomUUID, createHmac, createHash } from "node:crypto";
 process.env.NODE_ENV = "test";
 process.env.DATABASE_URL = "";
 process.env.CLOUDINARY_URL = "";
@@ -1526,6 +1526,64 @@ test("A Cloudinary upload reuses a successful existing JPEG without another asse
   }));
   assert.match(product.image_url, /f_auto.*q_auto.*\/mahaveer\/catalog\/refreshments\/[^/]+\.jpg$/);
   assert.equal(upload.mock.callCount(), 1);
+});
+
+test("Cloudinary 401 retries with the signed upload and saves one doctor photo", async (t) => {
+  process.env.CLOUDINARY_URL = "cloudinary://synthetic-key:synthetic-secret@mahaveer-local-qa";
+  t.after(() => { process.env.CLOUDINARY_URL = ""; });
+  const jpeg = await readFile(new URL("./fixtures/catalog-photo.jpg", import.meta.url));
+  let firstPublicId;
+  const upload = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "https://api.cloudinary.com/v1_1/mahaveer-local-qa/image/upload");
+    const form = options.body;
+    assert.deepEqual(Buffer.from(await form.get("file").arrayBuffer()), jpeg);
+    assert.equal(form.get("overwrite"), "false");
+    if (options.headers?.authorization) {
+      firstPublicId = form.get("public_id");
+      return new Response(null, { status: 401, headers: { "x-cld-error": "Authorization required" } });
+    }
+    assert.equal(form.get("public_id"), firstPublicId);
+    assert.equal(form.get("api_key"), "synthetic-key");
+    const timestamp = Number(form.get("timestamp"));
+    assert.ok(timestamp > 0 && Math.abs(Date.now() / 1000 - timestamp) < 5);
+    const material = `allowed_formats=jpg&overwrite=false&public_id=${firstPublicId}&timestamp=${timestamp}synthetic-secret`;
+    assert.equal(form.get("signature"), createHash("sha1").update(material).digest("hex"));
+    return Response.json({ public_id: firstPublicId, format: "jpg", version: 1723456789 });
+  });
+  const name = "Synthetic signed-retry clinician";
+  const saved = ok(await call("owner", "post", "/admin/catalog/doctors", {
+    name, specialization: "Example", qualification: "Example",
+    consultation_fee_paise: 2500, experience_years: 1,
+    image_data: "data:image/jpeg;base64," + jpeg.toString("base64"),
+  }), 201);
+  assert.equal(upload.mock.callCount(), 2);
+  assert.ok(saved.image_url.includes(firstPublicId));
+  const matches = (await query("SELECT image_url FROM doctors WHERE name=$1", [name]));
+  assert.deepEqual(matches, [{ image_url: saved.image_url }]);
+});
+
+test("A definitive Cloudinary credential rejection logs only a reason, region and key ending", async (t) => {
+  process.env.CLOUDINARY_URL = "cloudinary://synthetic-key9876:synthetic-secret@mahaveer-local-qa";
+  t.after(() => { process.env.CLOUDINARY_URL = ""; });
+  const log = t.mock.method(console, "warn", () => {});
+  const upload = t.mock.method(globalThis, "fetch", async () => new Response(null, {
+    status: 401,
+    headers: { "x-cld-error": "Unknown API key synthetic-key9876, synthetic-secret" },
+  }));
+  const name = "Synthetic rejected image";
+  const response = await call("owner", "post", "/ops/catalog/refreshments", {
+    name, stock: 5, price_paise: 1200, active: true, image_data: tinyCatalogPng,
+  });
+  assert.equal(upload.mock.callCount(), 1);
+  assert.equal(response.status, 502);
+  assert.match(response.body.error, /HTTP 401/);
+  assert.doesNotMatch(response.body.error, /synthetic-key|synthetic-secret/);
+  const [, details] = log.mock.calls.at(-1).arguments;
+  assert.equal(details.reason, "unknown_api_key");
+  assert.equal(details.apiHost, "api.cloudinary.com");
+  assert.equal(details.keyEnding, "9876");
+  assert.doesNotMatch(JSON.stringify(details), /synthetic-key|synthetic-secret/);
+  assert.equal((await query("SELECT count(*) AS n FROM refreshments WHERE name=$1", [name]))[0].n, 0);
 });
 
 test("Owner can update a staff member's page access while the current session is active", async () => {

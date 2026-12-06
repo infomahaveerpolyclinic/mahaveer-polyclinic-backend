@@ -26,6 +26,8 @@ export function cloudinaryConfig(value = process.env.CLOUDINARY_URL) {
     return {
       cloudName: url.hostname,
       apiOrigin,
+      apiKey,
+      apiSecret,
       authorization: "Basic " + Buffer.from(apiKey + ":" + apiSecret).toString("base64"),
     };
   } catch {
