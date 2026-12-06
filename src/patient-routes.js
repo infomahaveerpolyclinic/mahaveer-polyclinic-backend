@@ -248,7 +248,7 @@ R.post(
     await query("DELETE FROM sessions WHERE token_hash=$1", [
       hash(req.cookies.mpc_session),
     ]);
-    res.clearCookie("mpc_session", cookieOptions()).json({ ok: true });
+    res.clearCookie("mpc_session", cookieOptions({ clearing: true })).json({ ok: true });
   }),
 );
 R.patch(

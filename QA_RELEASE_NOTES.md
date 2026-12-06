@@ -1,5 +1,7 @@
 # Mahaveer Polyclinic — QA remediation release
 
+Historical release notes. See the package README and QA/V7_Regression.md for V7 deployment and validation.
+
 Date: 05 December 2026. Based on the four supplied source ZIPs and the Phase 2 local QA reports.
 
 ## Implemented source changes

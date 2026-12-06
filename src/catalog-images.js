@@ -2,29 +2,42 @@ import { createHash } from "node:crypto";
 import { v2 as cloudinary } from "cloudinary";
 import { fail } from "./security.js";
 import { query } from "./db.js";
+import { cloudinaryConfig } from "./cloudinary-config.js";
 
 const maximumBytes = 3 * 1024 * 1024;
 const catalogTypes = new Set(["refreshments", "doctors", "tests", "items"]);
 const formats = { jpeg: "jpg", png: "png", webp: "webp" };
 
-function configureCloudinary() {
-  const setting = process.env.CLOUDINARY_URL?.trim();
-  if (!setting) fail(503, "Image upload is not configured. Add CLOUDINARY_URL on the backend or use an HTTPS image URL.");
-
-  let credentials;
+function uploadConfig() {
   try {
-    const url = new URL(setting);
-    if (url.protocol !== "cloudinary:" || !url.username || !url.password || !/^[a-z0-9][a-z0-9_-]*$/i.test(url.hostname))
-      throw new Error("Incorrect Cloudinary URL");
-    credentials = {
-      cloud_name: url.hostname,
-      api_key: decodeURIComponent(url.username),
-      api_secret: decodeURIComponent(url.password),
-    };
-  } catch {
-    fail(503, "Image upload configuration is invalid. Check CLOUDINARY_URL on the backend.");
+    return cloudinaryConfig();
+  } catch (error) {
+    console.warn("Catalog image upload", { reason: "config_" + error.message });
+    if (error.message === "missing")
+      fail(503, "Image upload is not configured. Add CLOUDINARY_URL on the backend or use an HTTPS image URL.");
+    fail(503, "CLOUDINARY_URL is invalid. Check the value in the backend environment variables.");
   }
-  cloudinary.config({ ...credentials, secure: true, urlAnalytics: false });
+}
+
+async function uploadImage(config, buffer, format, publicId) {
+  const form = new FormData();
+  form.set("file", new Blob([buffer], { type: "image/" + format }), "catalog." + formats[format]);
+  form.set("public_id", publicId);
+  form.set("overwrite", "false");
+  form.set("allowed_formats", formats[format]);
+  const endpoint = `${config.apiOrigin}/v1_1/${config.cloudName}/image/upload`;
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: { authorization: config.authorization },
+    body: form,
+    redirect: "error",
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    return { status: response.status };
+  }
+  return { status: response.status, image: await response.json().catch(() => null) };
 }
 
 function matchesFormat(buffer, format) {
@@ -55,32 +68,56 @@ export async function catalogImageUrl(type, currentUrl, imageData) {
   if (buffer.toString("base64") !== encoded || !matchesFormat(buffer, format))
     fail(400, "The image does not match its file type. Choose a valid JPG, PNG or WebP image.");
 
-  configureCloudinary();
+  const config = uploadConfig();
   // A repeat submission of the same image reuses its asset without overwriting.
   const digest = createHash("sha256").update(buffer).digest("hex");
   const publicId = `mahaveer/catalog/${type}/${digest}`;
+  let result;
   try {
-    const image = await cloudinary.uploader.upload(imageData, {
-      resource_type: "image",
-      allowed_formats: [formats[format]],
-      public_id: publicId,
-      overwrite: false,
-      timeout: 20_000,
-    });
-    if (image.public_id !== publicId || !image.version || !Object.values(formats).includes(image.format))
-      throw new Error("Upload response missing image information");
+    result = await uploadImage(config, buffer, format, publicId);
+  } catch (error) {
+    const timeout = error.name === "TimeoutError";
+    console.warn("Catalog image upload", { type, reason: timeout ? "timeout" : "connection" });
+    fail(502, "Could not reach Cloudinary. Try again or use an HTTPS image URL.");
+  }
+  const { status, image } = result;
+  // Existing content-addressed assets can be reused without requiring a new version.
+  const reportedFormat = image?.format === "jpeg" ? "jpg" : image?.format;
+  const deliveryFormat = reportedFormat ?? (image?.existing === true ? formats[format] : undefined);
+  const version = Number(image?.version);
+  const hasVersion = Number.isSafeInteger(version) && version > 0;
+  if (
+    image?.public_id === publicId &&
+    deliveryFormat === formats[format] &&
+    (!image.resource_type || image.resource_type === "image") &&
+    (!image.type || image.type === "upload") &&
+    (hasVersion || image.existing === true)
+  ) {
     return cloudinary.url(image.public_id, {
-      version: image.version,
-      format: image.format,
+      cloud_name: config.cloudName,
+      secure: true,
+      urlAnalytics: false,
+      version: hasVersion ? version : undefined,
+      format: deliveryFormat,
       crop: "limit",
       width: 1200,
       height: 1200,
       quality: "auto",
       fetch_format: "auto",
     });
-  } catch {
-    fail(502, "The image could not be uploaded. Try again or use an HTTPS image URL.");
   }
+  console.warn("Catalog image upload", {
+    type,
+    providerStatus: status,
+    reason: image ? "unexpected_response" : "provider_rejection",
+  });
+  if ([401, 403, 404].includes(status))
+    fail(502, "Cloudinary refused the upload. Check the backend's CLOUDINARY_URL and that the Cloudinary key can upload images.");
+  if (status === 400 || status === 413)
+    fail(400, "Cloudinary rejected the image. Choose a valid JPG, PNG or WebP image up to 3 MB.");
+  if ([420, 429].includes(status))
+    fail(503, "Cloudinary is limiting uploads. Wait and try again, or use an HTTPS image URL.");
+  fail(502, "Cloudinary could not complete the upload. Try again or use an HTTPS image URL.");
 }
 
 export async function applyCatalogImage(type, table, record, input, recordId) {

@@ -13,7 +13,8 @@
     "bootstrap": "node src/bootstrap.js",
     "test": "node --test --test-concurrency=1 tests/*.test.js",
     "worker": "node src/worker.js",
-    "check:env": "node scripts/check-production-env.mjs"
+    "check:env": "node scripts/check-production-env.mjs",
+    "check:cloudinary": "node scripts/check-cloudinary.mjs"
   },
   "dependencies": {
     "cloudinary": "2.11.0",

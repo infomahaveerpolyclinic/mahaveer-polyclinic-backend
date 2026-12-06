@@ -736,6 +736,7 @@ R.post(
         method: z.enum(["cash", "upi", "card", "bank"]),
         reference: z.string().max(100).default(""),
         idempotency_key: z.string().uuid(),
+        expected_total_paise: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
       })
       .parse(req.body);
     if (new Set(v.items.map((i) => i.id)).size !== v.items.length)
@@ -748,6 +749,11 @@ R.post(
         [v.idempotency_key],
       );
       if (old) fail(409, "This sale was already recorded. Check Billing.");
+      const [request] = await db.query(
+        "INSERT INTO refreshment_sale_requests(request_key) VALUES($1) ON CONFLICT DO NOTHING RETURNING request_key",
+        [v.idempotency_key],
+      );
+      if (!request) fail(409, "This sale was already recorded. Check Billing.");
       const lines = [];
       for (const line of [...v.items].sort((a, b) => a.id - b.id)) {
         const [r] = await db.query(
@@ -771,6 +777,12 @@ R.post(
         kind: "refreshment",
         items: lines,
       });
+      if (v.expected_total_paise !== undefined && Number(invoice.total_paise) !== v.expected_total_paise)
+        fail(409, "The sale total changed. Close this confirmation, refresh the counter, and review the new total.");
+      await db.query(
+        "UPDATE refreshment_sale_requests SET invoice_id=$2 WHERE request_key=$1",
+        [v.idempotency_key, invoice.id],
+      );
       for (const i of v.items)
         await db.query(
           "INSERT INTO refreshment_sale_items(invoice_id,refreshment_id,quantity) VALUES($1,$2,$3)",

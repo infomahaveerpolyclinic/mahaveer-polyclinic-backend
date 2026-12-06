@@ -734,6 +734,36 @@ test("paid refreshment sales update stock and can be retrieved as walk-in bills"
     3,
   );
 });
+test("refreshment retries reserve one invoice and decrement stock once for both complimentary and paid sales", async () => {
+  for (const price of [0, 1000]) {
+    const item = ok(await call("owner", "post", "/ops/catalog/refreshments", {
+      name: "Retry fixture " + price, price_paise: price, stock: 4, active: true, image_url: catalogPhoto,
+    }));
+    const sale = {
+      items: [{ id: item.id, quantity: 1 }],
+      method: "cash",
+      idempotency_key: randomUUID(),
+      expected_total_paise: price,
+    };
+    const endpoint = "/refreshments/sales";
+    const incorrectTotal = await call("receptionist", "post", endpoint, { ...sale, expected_total_paise: price + 1 });
+    assert.equal(incorrectTotal.status, 409);
+    assert.match(incorrectTotal.body.error, /total changed/);
+    assert.equal((await query("SELECT stock FROM refreshments WHERE id=$1", [item.id]))[0].stock, 4);
+    assert.equal((await query("SELECT count(*) AS n FROM refreshment_sale_requests WHERE request_key=$1", [sale.idempotency_key]))[0].n, 0);
+
+    const results = await Promise.all([
+      call("receptionist", "post", endpoint, sale),
+      call("owner", "post", endpoint, sale),
+    ]);
+    assert.deepEqual(results.map((r) => r.status).sort(), [201, 409]);
+    const invoice = results.find((r) => r.status === 201).body;
+    assert.equal((await call("receptionist", "post", endpoint, sale)).status, 409);
+    assert.equal((await query("SELECT stock FROM refreshments WHERE id=$1", [item.id]))[0].stock, 3);
+    assert.deepEqual(await query("SELECT invoice_id FROM refreshment_sale_items WHERE refreshment_id=$1", [item.id]), [{ invoice_id: invoice.id }]);
+    assert.equal(Number((await query("SELECT count(*) AS n FROM payments WHERE invoice_id=$1", [invoice.id]))[0].n), price ? 1 : 0);
+  }
+});
 test("doctor buyer discount is server controlled and tracked separately from referral", async () => {
   await query("UPDATE clinic_settings SET doctor_discount_bps=1000 WHERE id=1");
   const inv = ok(
@@ -1408,13 +1438,14 @@ test("Owner marks an alert read and the event remains visible with its persisted
 const tinyCatalogPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXxoAAAAASUVORK5CYII=";
 
 test("Cloudinary catalog uploads retain URL-only support and require valid configuration and files", async (t) => {
-  const { v2: cloudinary } = await import("cloudinary");
-  const upload = t.mock.method(cloudinary.uploader, "upload", async () => assert.fail("Provider should not be called"));
+  const upload = t.mock.method(globalThis, "fetch", async () => assert.fail("Provider should not be called"));
   t.after(() => { process.env.CLOUDINARY_URL = ""; });
   const path = "/ops/catalog/refreshments";
   const body = { name: "Synthetic image checks", price_paise: 1500, stock: 5, active: true };
 
   process.env.CLOUDINARY_URL = "";
+  assert.equal((await call("owner", "post", path, { ...body, image_data: tinyCatalogPng })).status, 503);
+  process.env.CLOUDINARY_URL = "cloudinary://unused:unused@qa-cloud?upload_prefix=https://example.test";
   assert.equal((await call("owner", "post", path, { ...body, image_data: tinyCatalogPng })).status, 503);
   const imageUrl = "https://example.test/legacy-image.png";
   const existing = ok(await call("owner", "post", path, { ...body, image_url: imageUrl }));
@@ -1426,14 +1457,18 @@ test("Cloudinary catalog uploads retain URL-only support and require valid confi
 });
 
 test("Catalog images are uploaded on save and persist as optimized URLs across portals", async (t) => {
-  const { v2: cloudinary } = await import("cloudinary");
-  process.env.CLOUDINARY_URL = "cloudinary://qa-key:qa-secret@mahaveer-local-qa";
+  process.env.CLOUDINARY_URL = "cloudinary://qa-key:qa%2Bsecret@mahaveer-local-qa?upload_prefix=https://api-eu.cloudinary.com";
   t.after(() => { process.env.CLOUDINARY_URL = ""; });
-  const upload = t.mock.method(cloudinary.uploader, "upload", async (data, options) => {
-    assert.equal(data, tinyCatalogPng);
-    assert.equal(options.overwrite, false);
-    assert.deepEqual(options.allowed_formats, ["png"]);
-    return { public_id: options.public_id, format: "png", version: 1723456789 };
+  const upload = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "https://api-eu.cloudinary.com/v1_1/mahaveer-local-qa/image/upload");
+    assert.equal(options.method, "POST");
+    assert.equal(options.redirect, "error");
+    assert.equal(options.headers.authorization, "Basic " + Buffer.from("qa-key:qa+secret").toString("base64"));
+    assert.equal(options.body.get("overwrite"), "false");
+    assert.equal(options.body.get("allowed_formats"), "png");
+    assert.equal(options.body.get("file").type, "image/png");
+    assert.equal(Buffer.from(await options.body.get("file").arrayBuffer()).toString("base64"), tinyCatalogPng.split(",")[1]);
+    return Response.json({ public_id: options.body.get("public_id"), format: "png", version: 1723456789 });
   });
   const definitions = [
     ["/ops/catalog/refreshments", "refreshments", { name: "Sample image item", stock: 5, price_paise: 1200, active: true }, 200],
@@ -1460,6 +1495,11 @@ test("Catalog images are uploaded on save and persist as optimized URLs across p
   assert.equal(upload.mock.callCount(), 4);
   const [path, , data] = definitions[0];
   const stored = ok(await call("receptionist", "get", "/refreshments")).find((row) => row.name === data.name);
+  upload.mock.mockImplementation(async () => Response.json({ error: { message: "private provider error" } }, { status: 401 }));
+  const authorizationFailure = await call("owner", "put", path + "/" + stored.id, { ...data, stock: 9, image_data: tinyCatalogPng });
+  assert.equal(authorizationFailure.status, 502);
+  assert.match(authorizationFailure.body.error, /CLOUDINARY_URL/);
+  assert.doesNotMatch(authorizationFailure.body.error, /private provider/);
   upload.mock.mockImplementation(async () => { throw new Error("provider internal error"); });
   const failure = await call("owner", "put", path + "/" + stored.id, { ...data, stock: 9, image_data: tinyCatalogPng });
   assert.equal(failure.status, 502);
@@ -1467,6 +1507,25 @@ test("Catalog images are uploaded on save and persist as optimized URLs across p
   const after = ok(await call("receptionist", "get", "/refreshments")).find((row) => row.id === stored.id);
   assert.equal(after.image_url, stored.image_url);
   assert.equal(after.stock, stored.stock);
+});
+
+test("A Cloudinary upload reuses a successful existing JPEG without another asset version", async (t) => {
+  process.env.CLOUDINARY_URL = "cloudinary://qa-key:qa-secret@mahaveer-local-qa";
+  t.after(() => { process.env.CLOUDINARY_URL = ""; });
+  const jpeg = await readFile(new URL("./fixtures/catalog-photo.jpg", import.meta.url));
+  const upload = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "https://api.cloudinary.com/v1_1/mahaveer-local-qa/image/upload");
+    assert.equal(options.body.get("file").type, "image/jpeg");
+    assert.deepEqual(Buffer.from(await options.body.get("file").arrayBuffer()), jpeg);
+    assert.equal(options.body.get("allowed_formats"), "jpg");
+    return Response.json({ public_id: options.body.get("public_id"), format: "jpeg", existing: true });
+  });
+  const product = ok(await call("owner", "post", "/ops/catalog/refreshments", {
+    name: "Synthetic existing JPEG", price_paise: 2000, stock: 200, active: true,
+    image_data: "data:image/jpeg;base64," + jpeg.toString("base64"),
+  }));
+  assert.match(product.image_url, /f_auto.*q_auto.*\/mahaveer\/catalog\/refreshments\/[^/]+\.jpg$/);
+  assert.equal(upload.mock.callCount(), 1);
 });
 
 test("Owner can update a staff member's page access while the current session is active", async () => {

@@ -135,7 +135,7 @@ export async function canAccessPatient(user, id, db = { query }) {
   if (user.role === "pharmacy") return true;
   return false;
 }
-export function cookieOptions() {
+export function cookieOptions({ clearing = false } = {}) {
   if (!["lax", "strict", "none"].includes(process.env.COOKIE_SAMESITE || "lax"))
     throw new Error("Invalid COOKIE_SAMESITE");
   if (
@@ -151,6 +151,6 @@ export function cookieOptions() {
       process.env.NODE_ENV === "production",
     sameSite: process.env.COOKIE_SAMESITE || "lax",
     path: "/api",
-    maxAge: 8 * 60 * 60 * 1000,
+    ...(clearing ? {} : { maxAge: 8 * 60 * 60 * 1000 }),
   };
 }
