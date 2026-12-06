@@ -15,6 +15,8 @@ function uploadConfig() {
     console.warn("Catalog image upload", { reason: "config_" + error.message });
     if (error.message === "missing")
       fail(503, "Image upload is not configured. Add CLOUDINARY_URL on the backend or use an HTTPS image URL.");
+    if (error.message === "invalid_asset_folder")
+      fail(503, "CLOUDINARY_ASSET_FOLDER must be a single Cloudinary folder name.");
     fail(503, "CLOUDINARY_URL is invalid. Check the value in the backend environment variables.");
   }
 }
@@ -37,6 +39,8 @@ async function readUploadResponse(response) {
       reason = "invalid_credentials";
     else if (/ip address|ip restriction|ip allowlist|ip whitelist/i.test(message))
       reason = "ip_restriction";
+    else if (response.status === 403 && /missing permissions[^\n]*\bcreate\b/i.test(message))
+      reason = "missing_upload_permission";
     else if (/must supply api[ _-]?key|missing.*api[ _-]?key|authorization required/i.test(message))
       reason = "missing_authentication";
     return { status: response.status, reason };
@@ -48,6 +52,7 @@ async function uploadImage(config, buffer, format, publicId) {
   const form = new FormData();
   form.set("file", new Blob([buffer], { type: "image/" + format }), "catalog." + formats[format]);
   const parameters = { public_id: publicId, overwrite: "false", allowed_formats: formats[format] };
+  if (config.assetFolder) parameters.asset_folder = config.assetFolder;
   for (const [name, value] of Object.entries(parameters)) form.set(name, value);
   const endpoint = `${config.apiOrigin}/v1_1/${config.cloudName}/image/upload`;
   const request = {
@@ -150,6 +155,7 @@ export async function catalogImageUrl(type, currentUrl, imageData) {
     reason,
     cloudName: config.cloudName,
     apiHost: new URL(config.apiOrigin).hostname,
+    assetFolder: config.assetFolder || "(root)",
     keyEnding: config.apiKey.length >= 8 ? config.apiKey.slice(-4) : undefined,
     basicStatus,
     basicReason,
@@ -160,6 +166,8 @@ export async function catalogImageUrl(type, currentUrl, imageData) {
     fail(502, `Cloudinary could not use the product environment (HTTP ${status}). Check the cloud name and account status.`);
   if (reason === "ip_restriction")
     fail(502, `Cloudinary rejected the backend network (HTTP ${status}). Check the Cloudinary IP access settings.`);
+  if (reason === "missing_upload_permission")
+    fail(502, `Cloudinary key lacks Create permission in ${config.assetFolder || "the root asset folder"} (HTTP 403). Grant upload access to the catalog folder.`);
   if ([401, 403, 404].includes(status))
     fail(502, `Cloudinary refused the upload (HTTP ${status}). Check the Backend Production CLOUDINARY_URL and image upload permission.`);
   if (status === 400 || status === 413)

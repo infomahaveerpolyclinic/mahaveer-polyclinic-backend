@@ -7,6 +7,9 @@ const apiOrigins = new Set([
 
 export function cloudinaryConfig(value = process.env.CLOUDINARY_URL) {
   if (!value?.trim()) throw new Error("missing");
+  const assetFolder = process.env.CLOUDINARY_ASSET_FOLDER?.trim();
+  if (assetFolder && !/^[a-z0-9][a-z0-9_-]{0,74}$/i.test(assetFolder))
+    throw new Error("invalid_asset_folder");
   try {
     const url = new URL(value.trim());
     const apiKey = decodeURIComponent(url.username);
@@ -29,6 +32,7 @@ export function cloudinaryConfig(value = process.env.CLOUDINARY_URL) {
       apiKey,
       apiSecret,
       authorization: "Basic " + Buffer.from(apiKey + ":" + apiSecret).toString("base64"),
+      assetFolder,
     };
   } catch {
     throw new Error("invalid");

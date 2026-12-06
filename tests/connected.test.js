@@ -6,6 +6,7 @@ import { randomUUID, createHmac, createHash } from "node:crypto";
 process.env.NODE_ENV = "test";
 process.env.DATABASE_URL = "";
 process.env.CLOUDINARY_URL = "";
+process.env.CLOUDINARY_ASSET_FOLDER = "";
 for (const key of [
   "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET",
   "WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_TEMPLATES_JSON",
@@ -1530,7 +1531,11 @@ test("A Cloudinary upload reuses a successful existing JPEG without another asse
 
 test("Cloudinary 401 retries with the signed upload and saves one doctor photo", async (t) => {
   process.env.CLOUDINARY_URL = "cloudinary://synthetic-key:synthetic-secret@mahaveer-local-qa";
-  t.after(() => { process.env.CLOUDINARY_URL = ""; });
+  process.env.CLOUDINARY_ASSET_FOLDER = "mahaveer-catalog";
+  t.after(() => {
+    process.env.CLOUDINARY_URL = "";
+    process.env.CLOUDINARY_ASSET_FOLDER = "";
+  });
   const jpeg = await readFile(new URL("./fixtures/catalog-photo.jpg", import.meta.url));
   let firstPublicId;
   const upload = t.mock.method(globalThis, "fetch", async (url, options) => {
@@ -1538,6 +1543,7 @@ test("Cloudinary 401 retries with the signed upload and saves one doctor photo",
     const form = options.body;
     assert.deepEqual(Buffer.from(await form.get("file").arrayBuffer()), jpeg);
     assert.equal(form.get("overwrite"), "false");
+    assert.equal(form.get("asset_folder"), "mahaveer-catalog");
     if (options.headers?.authorization) {
       firstPublicId = form.get("public_id");
       return new Response(null, { status: 401, headers: { "x-cld-error": "Authorization required" } });
@@ -1546,7 +1552,7 @@ test("Cloudinary 401 retries with the signed upload and saves one doctor photo",
     assert.equal(form.get("api_key"), "synthetic-key");
     const timestamp = Number(form.get("timestamp"));
     assert.ok(timestamp > 0 && Math.abs(Date.now() / 1000 - timestamp) < 5);
-    const material = `allowed_formats=jpg&overwrite=false&public_id=${firstPublicId}&timestamp=${timestamp}synthetic-secret`;
+    const material = `allowed_formats=jpg&asset_folder=mahaveer-catalog&overwrite=false&public_id=${firstPublicId}&timestamp=${timestamp}synthetic-secret`;
     assert.equal(form.get("signature"), createHash("sha1").update(material).digest("hex"));
     return Response.json({ public_id: firstPublicId, format: "jpg", version: 1723456789 });
   });
@@ -1560,6 +1566,31 @@ test("Cloudinary 401 retries with the signed upload and saves one doctor photo",
   assert.ok(saved.image_url.includes(firstPublicId));
   const matches = (await query("SELECT image_url FROM doctors WHERE name=$1", [name]));
   assert.deepEqual(matches, [{ image_url: saved.image_url }]);
+});
+
+test("Cloudinary missing Create permission identifies the asset folder and does not save a doctor", async (t) => {
+  process.env.CLOUDINARY_URL = "cloudinary://synthetic-key9876:synthetic-secret@mahaveer-local-qa";
+  process.env.CLOUDINARY_ASSET_FOLDER = "mahaveer-catalog";
+  t.after(() => {
+    process.env.CLOUDINARY_URL = "";
+    process.env.CLOUDINARY_ASSET_FOLDER = "";
+  });
+  const log = t.mock.method(console, "warn", () => {});
+  const upload = t.mock.method(globalThis, "fetch", async () => Response.json({
+    error: { message: '[environment: synthetic] Request forbidden due to missing permissions (actions=["create"])' },
+  }, { status: 403 }));
+  const name = "Synthetic denied clinician";
+  const failure = await call("owner", "post", "/admin/catalog/doctors", {
+    name, specialization: "Example", qualification: "Example",
+    consultation_fee_paise: 2500, experience_years: 1, image_data: tinyCatalogPng,
+  });
+  assert.equal(failure.status, 502);
+  assert.match(failure.body.error, /lacks Create permission in mahaveer-catalog/);
+  assert.equal(upload.mock.callCount(), 1);
+  const [, details] = log.mock.calls.at(-1).arguments;
+  assert.equal(details.reason, "missing_upload_permission");
+  assert.equal(details.assetFolder, "mahaveer-catalog");
+  assert.deepEqual(await query("SELECT id FROM doctors WHERE name=$1", [name]), []);
 });
 
 test("A definitive Cloudinary credential rejection logs only a reason, region and key ending", async (t) => {

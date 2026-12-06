@@ -14,7 +14,8 @@
     "test": "node --test --test-concurrency=1 tests/*.test.js",
     "worker": "node src/worker.js",
     "check:env": "node scripts/check-production-env.mjs",
-    "check:cloudinary": "node scripts/check-cloudinary.mjs"
+    "check:cloudinary": "node scripts/check-cloudinary.mjs",
+    "cloudinary:grant-upload": "node scripts/grant-cloudinary-upload.mjs"
   },
   "dependencies": {
     "cloudinary": "2.11.0",
