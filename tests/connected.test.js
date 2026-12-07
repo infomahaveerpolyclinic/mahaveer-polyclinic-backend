@@ -765,7 +765,30 @@ test("refreshment retries reserve one invoice and decrement stock once for both 
     assert.equal(Number((await query("SELECT count(*) AS n FROM payments WHERE invoice_id=$1", [invoice.id]))[0].n), price ? 1 : 0);
   }
 });
-test("Reception adds and sells refreshments while owner stock and sales reconcile", async () => {
+test("refreshment POS checks UPI reference, full payment, stale totals and atomic stock updates", async () => {
+  const item = ok(await call("owner", "post", "/ops/catalog/refreshments", {
+    name: "Counter UPI fixture", price_paise: 2250, stock: 3, active: true, image_url: catalogPhoto,
+  }));
+  const base = { items: [{ id: item.id, quantity: 2 }], method: "upi", idempotency_key: randomUUID(), expected_total_paise: 4500 };
+  assert.equal((await call("receptionist", "post", "/refreshments/sales", base)).status, 400);
+  assert.equal((await query("SELECT stock FROM refreshments WHERE id=$1", [item.id]))[0].stock, 3);
+  const bad = await call("receptionist", "post", "/refreshments/sales", { ...base, reference: "UPI-TEST-PAID", expected_total_paise: 1 });
+  assert.equal(bad.status, 409);
+  assert.equal((await query("SELECT stock FROM refreshments WHERE id=$1", [item.id]))[0].stock, 3);
+  const paid = ok(await call("receptionist", "post", "/refreshments/sales", { ...base, reference: "UPI-TEST-PAID" }), 201);
+  assert.equal((await query("SELECT stock FROM refreshments WHERE id=$1", [item.id]))[0].stock, 1);
+  const [payment] = await query("SELECT amount_paise,method,reference FROM payments WHERE invoice_id=$1", [paid.id]);
+  assert.equal(Number(payment.amount_paise), 4500);
+  assert.equal(payment.method, "upi");
+  assert.equal(payment.reference, "UPI-TEST-PAID");
+  const insufficient = await call("receptionist", "post", "/refreshments/sales", {
+    items: [{ id: item.id, quantity: 2 }], method: "cash", idempotency_key: randomUUID(), expected_total_paise: 4500,
+  });
+  assert.equal(insufficient.status, 409);
+  assert.match(insufficient.body.error, /Only 1 unit/);
+  assert.equal((await query("SELECT stock FROM refreshments WHERE id=$1", [item.id]))[0].stock, 1);
+});
+test("Owner manages refreshments while reception sells and owner reports reconcile", async () => {
   const catalog = "/ops/catalog/refreshments";
   const overview = "/refreshments/overview";
   const product = { name: "Counter permissions fixture", price_paise: 2500, stock: 8, active: true, image_url: catalogPhoto };
@@ -775,7 +798,8 @@ test("Reception adds and sells refreshments while owner stock and sales reconcil
     assert.equal((await call("receptionist", "post", catalog, product)).status, 403);
     ok(await call("owner", "patch", "/admin/users/" + staffId, { page_access: { refreshments: "write" } }));
     assert.equal((await call("receptionist", "get", "/refreshments")).status, 403);
-    const row = ok(await call("receptionist", "post", catalog, product));
+    assert.equal((await call("receptionist", "post", catalog, product)).status, 403);
+    const row = ok(await call("owner", "post", catalog, product));
     assert.equal(row.image_url, catalogPhoto);
     assert.equal((await call("receptionist", "put", catalog + "/" + row.id, product)).status, 403);
     assert.equal((await call("receptionist", "get", overview)).status, 403);

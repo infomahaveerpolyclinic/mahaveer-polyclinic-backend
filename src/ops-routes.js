@@ -205,7 +205,9 @@ async function writeCatalog(req, res) {
   await audit({ query }, req.user, "catalog_update", type, r.id);
   res.json(r);
 }
-R.post("/ops/catalog/refreshments", roles("owner", "receptionist"), A(writeCatalog));
+// Refreshment inventory is administered exclusively by the owner.
+// Reception staff may read the catalog and create sales, never create/edit stock.
+R.post("/ops/catalog/refreshments", roles("owner"), A(writeCatalog));
 R.post("/ops/catalog/:type", roles("owner"), A(writeCatalog));
 R.put("/ops/catalog/:type/:id", roles("owner"), A(writeCatalog));
 R.post(
@@ -515,7 +517,9 @@ R.post(
         })
         .parse(req.body),
       bid = id.parse(req.params.id);
-    if (v.method !== "cash" && !v.reference)
+    if (Number.isNaN(v.expected_total_paise))
+      fail(400, "Invalid expected bill total.");
+    if (v.method !== "cash" && !v.reference.trim())
       fail(400, "Enter the settled payment reference.");
     const p = await transaction(async (db) => {
       if (
@@ -794,7 +798,9 @@ R.post(
       .parse(req.body);
     if (new Set(v.items.map((i) => i.id)).size !== v.items.length)
       fail(400, "Add each refreshment once.");
-    if (v.method !== "cash" && !v.reference)
+    if (Number.isNaN(v.expected_total_paise))
+      fail(400, "Invalid expected bill total.");
+    if (v.method !== "cash" && !v.reference.trim())
       fail(400, "Enter the settled payment reference.");
     const result = await transaction(async (db) => {
       const [old] = await db.query(
@@ -813,8 +819,9 @@ R.post(
           "SELECT * FROM refreshments WHERE id=$1 AND active=true FOR UPDATE",
           [line.id],
         );
-        if (!r || r.stock < line.quantity)
-          fail(409, "Not enough refreshment stock.");
+        if (!r) fail(409, `Refreshment #${line.id} is unavailable. Reload the catalog and review the bill.`);
+        if (r.stock < line.quantity)
+          fail(409, `Only ${r.stock} unit(s) of ${r.name} are available. Reload the catalog and adjust the bill.`);
         await db.query("UPDATE refreshments SET stock=stock-$1 WHERE id=$2", [
           line.quantity,
           r.id,
@@ -846,7 +853,7 @@ R.post(
           amount_paise: Number(invoice.total_paise),
           kind: "payment",
           method: v.method,
-          reference: v.reference,
+          reference: v.reference.trim(),
           idempotency_key: v.idempotency_key,
         });
       await alert(db, "refreshment_sold", "invoice", invoice.id);
