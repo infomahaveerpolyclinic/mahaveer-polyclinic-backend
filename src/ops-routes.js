@@ -70,7 +70,9 @@ R.get(
     const data = {};
     if (
       ["owner", "receptionist", "lab", "lab_manager"].includes(req.user.role) &&
-      (!hasPageOverrides(req.user) || canUsePage(req.user, "lab", "read") || canUsePage(req.user, "lab-exchange", "read"))
+      (!hasPageOverrides(req.user) ||
+        canUsePage(req.user, "lab", "read") ||
+        canUsePage(req.user, "lab-exchange", "read"))
     ) {
       data.partners = await query("SELECT * FROM lab_partners ORDER BY name");
       data.collection_slots = await query(
@@ -80,7 +82,10 @@ R.get(
         "SELECT p.*,t.name AS test_name,l.name AS partner_name FROM lab_partner_prices p JOIN lab_tests t ON t.id=p.test_id JOIN lab_partners l ON l.id=p.partner_id",
       );
     }
-    if (["owner", "receptionist"].includes(req.user.role) && canUsePage(req.user, "refreshments", "read"))
+    if (
+      ["owner", "receptionist"].includes(req.user.role) &&
+      canUsePage(req.user, "refreshments", "read")
+    )
       data.refreshments = await query(
         "SELECT * FROM refreshments ORDER BY name",
       );
@@ -165,6 +170,9 @@ const extraCatalog = {
       name: text,
       price_paise: money,
       stock: z.number().int().min(0).max(100000),
+      barcode: z.string().trim().max(100).optional(),
+      category: z.string().trim().max(100).optional(),
+      reorder_level: z.number().int().min(0).max(100000).optional(),
       active: z.boolean(),
       image_url: url,
     }),
@@ -176,9 +184,10 @@ async function writeCatalog(req, res) {
   if (!def) fail(404, "Catalog not found.");
   const v = def.schema.parse(req.body);
   const recordId = req.params.id ? id.parse(req.params.id) : null;
-  const expectedStock = type === "refreshments" && recordId
-    ? z.number().int().nonnegative().optional().parse(req.body.expected_stock)
-    : undefined;
+  const expectedStock =
+    type === "refreshments" && recordId
+      ? z.number().int().nonnegative().optional().parse(req.body.expected_stock)
+      : undefined;
   await applyCatalogImage(type, def.table, v, req.body, recordId);
   const keys = Object.keys(v),
     values = Object.values(v);
@@ -193,8 +202,15 @@ async function writeCatalog(req, res) {
     sql += " RETURNING *";
   }
   const [r] = await query(sql, values);
-  if (!r && expectedStock !== undefined && (await query("SELECT 1 FROM refreshments WHERE id=$1", [recordId])).length)
-    fail(409, "Stock changed while you were editing. Reopen this product to use the latest count.");
+  if (
+    !r &&
+    expectedStock !== undefined &&
+    (await query("SELECT 1 FROM refreshments WHERE id=$1", [recordId])).length
+  )
+    fail(
+      409,
+      "Stock changed while you were editing. Reopen this product to use the latest count.",
+    );
   if (!r) fail(404, "Record not found.");
   await alert(
     { query },
@@ -353,160 +369,9 @@ R.post(
     res.status(201).json(r);
   }),
 );
-R.get(
-  "/purchases",
-  roles("owner", "inventory", "pharmacy", "accountant"),
-  A(async (req, res) => {
-    const bills = await query(
-      "SELECT b.*,s.name AS supplier_name,d.filename FROM purchase_balances b JOIN suppliers s ON s.id=b.supplier_id JOIN documents d ON d.id=b.document_id ORDER BY b.id DESC LIMIT 200",
-    );
-    for (const b of bills) {
-      b.lines = await query(
-        "SELECT l.*,i.name FROM purchase_bill_lines l JOIN inventory_items i ON i.id=l.item_id WHERE purchase_bill_id=$1",
-        [b.id],
-      );
-      b.payments = await query(
-        "SELECT * FROM supplier_payments WHERE purchase_bill_id=$1 ORDER BY id",
-        [b.id],
-      );
-    }
-    res.json(bills);
-  }),
-);
-R.post(
-  "/purchases",
-  roles("owner", "pharmacy", "inventory"),
-  A(async (req, res) => {
-    const v = z
-      .object({
-        supplier_id: id,
-        bill_number: text,
-        bill_date: date,
-        due_date: date,
-        document_id: id,
-        lines: z
-          .array(
-            z.object({
-              item_id: id,
-              batch_no: text,
-              expires_on: date,
-              quantity: z.number().int().min(1).max(100000),
-              cost_price_paise: money,
-              selling_price_paise: money,
-            }),
-          )
-          .min(1)
-          .max(100),
-      })
-      .parse(req.body);
-    if (v.bill_date > dayIST() || v.due_date < v.bill_date)
-      fail(400, "Check the bill and due dates.");
-    if (v.lines.some((l) => l.expires_on < dayIST()))
-      fail(400, "Cannot receive expired stock.");
-    const total = v.lines.reduce(
-      (s, l) => s + l.quantity * l.cost_price_paise,
-      0,
-    );
-    if (!Number.isSafeInteger(total) || total <= 0 || total > 10000000000)
-      fail(400, "Invalid purchase total.");
-    const result = await transaction(async (db) => {
-      const [doc] = await db.query(
-        "SELECT id FROM documents WHERE id=$1 AND purpose='supplier_bill'",
-        [v.document_id],
-      );
-      if (!doc)
-        fail(400, "Upload the supplier invoice before receiving stock.");
-      const [b] = await db.query(
-        "INSERT INTO purchase_bills(supplier_id,bill_number,bill_date,due_date,document_id,total_paise,created_by) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *",
-        [
-          v.supplier_id,
-          v.bill_number,
-          v.bill_date,
-          v.due_date,
-          v.document_id,
-          total,
-          req.user.id,
-        ],
-      );
-      for (const l of [...v.lines].sort((a, b) => a.item_id - b.item_id)) {
-        if (
-          !(
-            await db.query(
-              "SELECT id FROM inventory_items WHERE id=$1 AND active=true FOR UPDATE",
-              [l.item_id],
-            )
-          ).length
-        )
-          fail(400, "Choose an active inventory item.");
-        await db.query(
-          "INSERT INTO purchase_bill_lines(purchase_bill_id,item_id,batch_no,quantity,expires_on,cost_price_paise,selling_price_paise) VALUES($1,$2,$3,$4,$5,$6,$7)",
-          [
-            b.id,
-            l.item_id,
-            l.batch_no,
-            l.quantity,
-            l.expires_on,
-            l.cost_price_paise,
-            l.selling_price_paise,
-          ],
-        );
-        let [batch] = await db.query(
-          "SELECT * FROM inventory_batches WHERE item_id=$1 AND batch_no=$2 FOR UPDATE",
-          [l.item_id, l.batch_no],
-        );
-        if (batch) {
-          if (
-            batch.expires_on !== l.expires_on ||
-            Number(batch.cost_price_paise) !== l.cost_price_paise ||
-            Number(batch.selling_price_paise ?? l.selling_price_paise) !==
-              l.selling_price_paise
-          )
-            fail(
-              409,
-              "An existing batch has different expiry or pricing. Use the correct batch identifier.",
-            );
-          await db.query(
-            "UPDATE inventory_batches SET quantity=quantity+$1 WHERE id=$2",
-            [l.quantity, batch.id],
-          );
-        } else
-          [batch] = await db.query(
-            "INSERT INTO inventory_batches(item_id,supplier_id,batch_no,expires_on,quantity,cost_price_paise,selling_price_paise,purchase_bill_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",
-            [
-              l.item_id,
-              v.supplier_id,
-              l.batch_no,
-              l.expires_on,
-              l.quantity,
-              l.cost_price_paise,
-              l.selling_price_paise,
-              b.id,
-            ],
-          );
-        await db.query(
-          "UPDATE inventory_items SET selling_price_paise=$1 WHERE id=$2",
-          [l.selling_price_paise, l.item_id],
-        );
-        await db.query(
-          "INSERT INTO stock_movements(batch_id,quantity,kind,reason,created_by) VALUES($1,$2,'receive',$3,$4)",
-          [
-            batch.id,
-            l.quantity,
-            "Supplier bill " + v.bill_number + " (#" + b.id + ")",
-            req.user.id,
-          ],
-        );
-      }
-      await alert(db, "purchase_received", "purchase", b.id);
-      await audit(db, req.user, "receive_bill", "purchase", b.id);
-      return b;
-    });
-    res.status(201).json(result);
-  }),
-);
 R.post(
   "/purchases/:id/payments",
-  roles("owner", "accountant"),
+  roles("owner", "accountant", "pharmacy"),
   A(async (req, res) => {
     const v = z
         .object({
@@ -574,7 +439,7 @@ R.get(
   roles("owner", "pharmacy"),
   A(async (req, res) => {
     const orders = await query(
-      "SELECT o.*,p.name AS patient_name,p.phone,i.total_paise,i.balance_paise FROM pharmacy_orders o JOIN patients p ON p.id=o.patient_id LEFT JOIN invoice_balances i ON i.id=o.invoice_id ORDER BY o.id DESC LIMIT 200",
+      "SELECT o.*,p.name AS patient_name,p.phone,i.total_paise,i.balance_paise,(SELECT json_agg(json_build_object('status',e.status,'at',e.created_at,'by',u.name) ORDER BY e.id) FROM pharmacy_order_events e LEFT JOIN users u ON u.id=e.actor_id WHERE e.order_id=o.id) AS events FROM pharmacy_orders o JOIN patients p ON p.id=o.patient_id LEFT JOIN invoice_balances i ON i.id=o.invoice_id ORDER BY o.id DESC LIMIT 200",
     );
     for (const o of orders)
       o.items = await query(
@@ -601,6 +466,16 @@ R.post(
         ]),
         note: z.string().trim().min(3).max(1000),
         prescription_verified: z.boolean().default(false),
+        fill: z
+          .array(
+            z.object({
+              item_id: id,
+              quantity: z.number().int().min(1).max(100),
+            }),
+          )
+          .min(1)
+          .max(100)
+          .optional(),
         tracking_reference: z.string().max(200).default(""),
       })
       .parse(req.body);
@@ -633,6 +508,36 @@ R.post(
             400,
             "Review the uploaded prescription and confirm it is valid before accepting.",
           );
+        if (!items.length) {
+          if (
+            !o.prescription_document_id ||
+            !v.prescription_verified ||
+            !v.fill?.length
+          )
+            fail(
+              400,
+              "Review the prescription and add the verified medicines.",
+            );
+          if (new Set(v.fill.map((l) => l.item_id)).size !== v.fill.length)
+            fail(400, "Enter each product once.");
+          for (const l of v.fill) {
+            const [product] = await db.query(
+              "SELECT home_delivery FROM inventory_items WHERE id=$1 AND active AND kind='medicine'",
+              [l.item_id],
+            );
+            if (
+              !product ||
+              (o.delivery_mode === "delivery" && !product.home_delivery)
+            )
+              fail(400, "Check product availability and delivery eligibility.");
+            await db.query(
+              "INSERT INTO pharmacy_order_items(order_id,item_id,quantity) VALUES($1,$2,$3)",
+              [o.id, l.item_id, l.quantity],
+            );
+            items.push(l);
+          }
+        } else if (v.fill)
+          fail(400, "Cart orders already have their own items.");
         const i = await dispense(db, req.user, {
           patient_id: Number(o.patient_id),
           prescription_id: o.prescription_id ? Number(o.prescription_id) : null,
@@ -662,8 +567,12 @@ R.post(
             ? "rejected"
             : v.action;
       await db.query(
-        "UPDATE pharmacy_orders SET status=$1,invoice_id=$2,verified_by=COALESCE(verified_by,$3),review_note=$4,tracking_reference=$5,updated_at=now() WHERE id=$6",
+        "UPDATE pharmacy_orders SET status=$1,invoice_id=$2,verified_by=COALESCE(verified_by,$3),review_note=$4,tracking_reference=COALESCE(NULLIF($5,''),tracking_reference),updated_at=now() WHERE id=$6",
         [status, invoiceId, req.user.id, v.note, v.tracking_reference, o.id],
+      );
+      await db.query(
+        "INSERT INTO pharmacy_order_events(order_id,status,actor_id) VALUES($1,$2,$3)",
+        [o.id, status, req.user.id],
       );
       const codes = {
         accepted: "pharmacy_order_accepted",
@@ -695,6 +604,7 @@ R.post(
     const v = z
       .object({
         patient_id: id,
+        request_key: z.string().uuid().optional(),
         buyer_doctor_id: id,
         referrer_id: id.nullable().optional(),
         prescription_id: id.nullable().optional(),
@@ -793,7 +703,12 @@ R.post(
         method: z.enum(["cash", "upi", "card", "bank"]),
         reference: z.string().max(100).default(""),
         idempotency_key: z.string().uuid(),
-        expected_total_paise: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+        expected_total_paise: z
+          .number()
+          .int()
+          .nonnegative()
+          .max(Number.MAX_SAFE_INTEGER)
+          .optional(),
       })
       .parse(req.body);
     if (new Set(v.items.map((i) => i.id)).size !== v.items.length)
@@ -819,9 +734,16 @@ R.post(
           "SELECT * FROM refreshments WHERE id=$1 AND active=true FOR UPDATE",
           [line.id],
         );
-        if (!r) fail(409, `Refreshment #${line.id} is unavailable. Reload the catalog and review the bill.`);
+        if (!r)
+          fail(
+            409,
+            `Refreshment #${line.id} is unavailable. Reload the catalog and review the bill.`,
+          );
         if (r.stock < line.quantity)
-          fail(409, `Only ${r.stock} unit(s) of ${r.name} are available. Reload the catalog and adjust the bill.`);
+          fail(
+            409,
+            `Only ${r.stock} unit(s) of ${r.name} are available. Reload the catalog and adjust the bill.`,
+          );
         await db.query("UPDATE refreshments SET stock=stock-$1 WHERE id=$2", [
           line.quantity,
           r.id,
@@ -837,8 +759,14 @@ R.post(
         kind: "refreshment",
         items: lines,
       });
-      if (v.expected_total_paise !== undefined && Number(invoice.total_paise) !== v.expected_total_paise)
-        fail(409, "The sale total changed. Close this confirmation, refresh the counter, and review the new total.");
+      if (
+        v.expected_total_paise !== undefined &&
+        Number(invoice.total_paise) !== v.expected_total_paise
+      )
+        fail(
+          409,
+          "The sale total changed. Close this confirmation, refresh the counter, and review the new total.",
+        );
       await db.query(
         "UPDATE refreshment_sale_requests SET invoice_id=$2 WHERE request_key=$1",
         [v.idempotency_key, invoice.id],

@@ -4,6 +4,9 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 pg.types.setTypeParser(20, (v) => Number(v));
+pg.types.setTypeParser(1016, (v) =>
+  v === "{}" ? [] : v.slice(1, -1).split(",").map(Number),
+); // Flat arrays of catalog IDs.
 // PostgreSQL DATE is a calendar value, never a UTC timestamp.
 pg.types.setTypeParser(1082, (v) => v);
 let pool, embedded;
@@ -14,7 +17,9 @@ function databaseCA() {
       throw new Error("DB_CA_BASE64 is not valid Base64");
     const cert = Buffer.from(encoded, "base64").toString("utf8");
     if (!cert.includes("-----BEGIN CERTIFICATE-----"))
-      throw new Error("DB_CA_BASE64 must contain the DigitalOcean CA certificate");
+      throw new Error(
+        "DB_CA_BASE64 must contain the DigitalOcean CA certificate",
+      );
     return cert;
   }
   if (process.env.DB_CA_CERT) {
@@ -38,7 +43,10 @@ if (process.env.DATABASE_URL) {
         u.searchParams.delete(k);
       return u.toString();
     })(),
-    max: Number(process.env.DB_POOL_MAX || (process.env.NODE_ENV === "production" ? 2 : 10)),
+    max: Number(
+      process.env.DB_POOL_MAX ||
+        (process.env.NODE_ENV === "production" ? 2 : 10),
+    ),
     options: "-c timezone=Asia/Kolkata",
     ssl:
       process.env.DB_SSL === "true"

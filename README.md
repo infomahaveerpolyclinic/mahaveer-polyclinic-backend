@@ -1,4 +1,6 @@
-# Mahaveer Polyclinic — connected edition
+# Mahaveer Polyclinic — schema 008
+
+Use START_HERE.txt in the release folder for deployment, permissions and operating instructions. Older QA and POS notes describe previous versions.
 
 Patient, staff and owner portals use one API and PostgreSQL database. This update extends the supplied projects and uses the supplied logo, converted to SVG. Operational tables start empty: no sample patients, doctors, medicines, revenue, testimonials or staff passwords are seeded.
 
@@ -31,6 +33,6 @@ Set `CLOUDINARY_URL` on the API server as `cloudinary://API_KEY:API_SECRET@CLOUD
 
 ## Deployment
 
-Read `docs/DEPLOYMENT.md`, `docs/WHATSAPP_SETUP.md`, `docs/SECURITY.md`, `docs/FEATURE_MAP.md` and `docs/VALIDATION.md`. The separate database package contains all versioned migrations, a fresh-install SQL script, table list and DBeaver instructions.
+The release includes a versioned SQL directory in the backend, an existing-database upgrade, a fresh-install script and read-only verification queries. The supplied schema 005 can be upgraded using Upgrade_Mahaveer_006_008.sql. Read START_HERE.txt first.
 
 Production still requires your database credentials and CA certificate, domains, real clinic information, WhatsApp credentials/approved templates and either UPI settings or optional Razorpay credentials. Online patient registration requires working WhatsApp OTP delivery. Reception can register patients while that integration is pending.

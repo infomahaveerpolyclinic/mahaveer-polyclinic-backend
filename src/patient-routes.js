@@ -248,7 +248,9 @@ R.post(
     await query("DELETE FROM sessions WHERE token_hash=$1", [
       hash(req.cookies.mpc_session),
     ]);
-    res.clearCookie("mpc_session", cookieOptions({ clearing: true })).json({ ok: true });
+    res
+      .clearCookie("mpc_session", cookieOptions({ clearing: true }))
+      .json({ ok: true });
   }),
 );
 R.patch(
@@ -355,12 +357,12 @@ R.get(
   patient,
   A(async (req, res) => {
     const [invoice] = await query(
-      "SELECT * FROM invoice_balances WHERE id=$1 AND patient_id=$2",
+      "SELECT v.*,(SELECT seller_snapshot FROM invoices WHERE id=v.id) AS seller FROM invoice_balances v WHERE v.id=$1 AND v.patient_id=$2",
       [id.parse(req.params.id), pid(req)],
     );
     if (!invoice) fail(404, "Bill not found.");
     const items = await query(
-      "SELECT * FROM invoice_items WHERE invoice_id=$1",
+      "SELECT l.id,l.description,l.quantity,l.unit_price_paise,l.tax_bps,l.line_total_paise,l.hsn_code,l.mrp_paise,b.expires_on FROM invoice_items l LEFT JOIN inventory_batches b ON b.id=l.batch_id WHERE l.invoice_id=$1 ORDER BY l.id",
       [invoice.id],
     );
     const payments = await query(
@@ -386,7 +388,7 @@ R.post(
       })
       .parse(req.body);
     const [i] = await query(
-      "SELECT * FROM invoice_balances WHERE id=$1 AND patient_id=$2",
+      "SELECT v.*,(SELECT seller_snapshot FROM invoices WHERE id=v.id) AS seller FROM invoice_balances v WHERE v.id=$1 AND v.patient_id=$2",
       [id.parse(req.params.id), pid(req)],
     );
     if (!i || i.voided_at) fail(404, "Active invoice not found.");
@@ -410,7 +412,7 @@ R.post(
         "Online card payments are not configured. Use the clinic payment option.",
       );
     const [i] = await query(
-      "SELECT * FROM invoice_balances WHERE id=$1 AND patient_id=$2",
+      "SELECT v.*,(SELECT seller_snapshot FROM invoices WHERE id=v.id) AS seller FROM invoice_balances v WHERE v.id=$1 AND v.patient_id=$2",
       [id.parse(req.params.id), pid(req)],
     );
     if (!i || i.voided_at || Number(i.balance_paise) <= 0)
@@ -451,7 +453,7 @@ R.get(
   A(async (req, res) => {
     res.json(
       await query(
-        "SELECT id,sku,name,generic_name,unit,prescription_required,selling_price_paise,tax_bps,sellable_stock,image_url,description,home_delivery FROM inventory_summary WHERE active=true AND kind='medicine' AND ($1::boolean OR (sku !~* $2 AND name !~* $2)) ORDER BY name",
+        "SELECT id,sku,name,generic_name,unit,category,manufacturer,pack,next_mrp AS mrp_paise,prescription_required,next_price AS selling_price_paise,next_tax AS tax_bps,sellable_stock,image_url,description,home_delivery FROM inventory_summary WHERE active=true AND kind='medicine' AND ($1::boolean OR (sku !~* $2 AND name !~* $2)) ORDER BY name",
         [isQaPatient(req.user), qaFixturePattern],
       ),
     );
@@ -473,7 +475,7 @@ R.get(
   A(async (req, res) =>
     res.json(
       await query(
-        `SELECT c.quantity,i.id,i.name,i.selling_price_paise,i.tax_bps,i.image_url,i.prescription_required,
+        `SELECT c.quantity,i.id,i.name,i.next_price AS selling_price_paise,i.next_tax AS tax_bps,i.home_delivery,i.pack,i.unit,i.image_url,i.prescription_required,
                 CASE WHEN i.active AND i.kind='medicine' THEN i.sellable_stock ELSE 0 END AS sellable_stock
          FROM patient_cart c JOIN inventory_summary i ON i.id=c.item_id
          WHERE c.patient_id=$1 AND ($2::boolean OR (i.sku !~* $3 AND i.name !~* $3)) ORDER BY i.name`,
@@ -487,8 +489,11 @@ async function requireCatalogMedicine(req, itemId) {
     "SELECT sku,name FROM inventory_items WHERE id=$1 AND active=true AND kind='medicine'",
     [itemId],
   );
-  if (!item || (!isQaPatient(req.user) &&
-      (isQaFixture(item.sku) || isQaFixture(item.name))))
+  if (
+    !item ||
+    (!isQaPatient(req.user) &&
+      (isQaFixture(item.sku) || isQaFixture(item.name)))
+  )
     fail(404, "Medicine is unavailable.");
 }
 R.put(
@@ -520,7 +525,7 @@ R.get(
   A(async (req, res) =>
     res.json(
       await query(
-        `SELECT i.id,i.name,i.generic_name,i.image_url,i.selling_price_paise,
+        `SELECT i.id,i.name,i.generic_name,i.image_url,i.next_price AS selling_price_paise,
                 CASE WHEN i.active AND i.kind='medicine' THEN i.sellable_stock ELSE 0 END AS sellable_stock
          FROM patient_wishlist w JOIN inventory_summary i ON i.id=w.item_id
          WHERE w.patient_id=$1 AND ($2::boolean OR (i.sku !~* $3 AND i.name !~* $3))`,
@@ -555,6 +560,7 @@ R.post(
   A(async (req, res) => {
     const v = z
       .object({
+        prescription_only: z.boolean().default(false),
         delivery_mode: z.enum(["delivery", "pickup"]),
         delivery_address: z.string().max(1500).default(""),
         referral_note: z.string().max(500).default(""),
@@ -576,19 +582,34 @@ R.post(
           fail(409, "Request key already used.");
         return old;
       }
-      const items = await db.query(
-        "SELECT c.*,i.active,i.kind,i.sku,i.name,i.prescription_required,i.home_delivery,s.sellable_stock FROM patient_cart c JOIN inventory_items i ON i.id=c.item_id JOIN inventory_summary s ON s.id=i.id WHERE c.patient_id=$1",
-        [pid(req)],
-      );
-      if (!items.length) fail(400, "Your cart is empty.");
+      if (
+        v.prescription_only &&
+        (!v.prescription_document_id || v.prescription_id)
+      )
+        fail(400, "Attach a prescription to start this order.");
+      const items = v.prescription_only
+        ? []
+        : await db.query(
+            "SELECT c.*,i.active,i.kind,i.sku,i.name,i.prescription_required,i.home_delivery,s.sellable_stock FROM patient_cart c JOIN inventory_items i ON i.id=c.item_id JOIN inventory_summary s ON s.id=i.id WHERE c.patient_id=$1",
+            [pid(req)],
+          );
+      if (!v.prescription_only && !items.length)
+        fail(400, "Your cart is empty.");
       if (
         v.delivery_mode === "delivery" &&
         v.delivery_address.trim().length < 10
       )
         fail(400, "Enter your complete delivery address.");
-      if (items.some((i) => !i.active || i.kind !== "medicine" ||
-          Number(i.sellable_stock) < i.quantity || (!isQaPatient(req.user) &&
-            (isQaFixture(i.sku) || isQaFixture(i.name)))))
+      if (
+        items.some(
+          (i) =>
+            !i.active ||
+            i.kind !== "medicine" ||
+            Number(i.sellable_stock) < i.quantity ||
+            (!isQaPatient(req.user) &&
+              (isQaFixture(i.sku) || isQaFixture(i.name))),
+        )
+      )
         fail(409, "A cart item is unavailable. Refresh your cart.");
       if (v.delivery_mode === "delivery" && items.some((i) => !i.home_delivery))
         fail(400, "Some items are available only for clinic pickup.");
@@ -635,9 +656,10 @@ R.post(
           "INSERT INTO pharmacy_order_items(order_id,item_id,quantity) VALUES($1,$2,$3)",
           [o.id, i.item_id, i.quantity],
         );
-      await db.query("DELETE FROM patient_cart WHERE patient_id=$1", [
-        pid(req),
-      ]);
+      if (!v.prescription_only)
+        await db.query("DELETE FROM patient_cart WHERE patient_id=$1", [
+          pid(req),
+        ]);
       await alert(db, "pharmacy_order_created", "order", o.id);
       await notifyPatient(
         db,
@@ -656,7 +678,7 @@ R.get(
   patient,
   A(async (req, res) => {
     const orders = await query(
-      "SELECT o.*,i.balance_paise,i.total_paise FROM pharmacy_orders o LEFT JOIN invoice_balances i ON i.id=o.invoice_id WHERE o.patient_id=$1 ORDER BY o.id DESC LIMIT 100",
+      "SELECT o.*,i.balance_paise,i.total_paise,(SELECT json_agg(json_build_object('status',e.status,'at',e.created_at) ORDER BY e.id) FROM pharmacy_order_events e WHERE e.order_id=o.id) AS events FROM pharmacy_orders o LEFT JOIN invoice_balances i ON i.id=o.invoice_id WHERE o.patient_id=$1 ORDER BY o.id DESC LIMIT 100",
       [pid(req)],
     );
     for (const o of orders)
@@ -700,7 +722,7 @@ R.get(
     for (const l of labs) {
       const released = l.status === "released" && Number(l.balance_paise) === 0;
       l.items = await query(
-        `SELECT t.name,li.price_paise${released ? ",li.result,li.units,li.reference_range,li.flag" : ""} FROM lab_order_items li JOIN lab_tests t ON t.id=li.test_id WHERE li.order_id=$1`,
+        `SELECT t.name,li.package_name,li.price_paise${released ? ",li.result,li.units,li.reference_range,li.flag" : ""} FROM lab_order_items li JOIN lab_tests t ON t.id=li.test_id WHERE li.order_id=$1`,
         [l.id],
       );
     }

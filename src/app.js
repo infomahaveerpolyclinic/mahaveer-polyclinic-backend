@@ -1,4 +1,11 @@
-import { staffPageAccess, pageAccessSchema, validatePageAccess, canUsePage, hasPageOverrides } from "./staff-page-access.js";
+import { commerce } from "./commerce.js";
+import {
+  staffPageAccess,
+  pageAccessSchema,
+  validatePageAccess,
+  canUsePage,
+  hasPageOverrides,
+} from "./staff-page-access.js";
 import { applyCatalogImage } from "./catalog-images.js";
 import { isQaPatient, qaFixturePattern } from "./qa-catalog.js";
 import {
@@ -143,6 +150,7 @@ const publicLimit = rateLimit({
   message: { error: "Too many requests. Please try again later." },
 });
 app.use("/api", authenticate, staffPageAccess);
+app.use("/api", commerce);
 app.use("/api", advanced);
 const R = express.Router();
 app.use("/api", R);
@@ -206,7 +214,9 @@ R.post(
     await query("DELETE FROM sessions WHERE token_hash=$1", [
       hash(req.cookies.mpc_session),
     ]);
-    res.clearCookie("mpc_session", cookieOptions({ clearing: true })).json({ ok: true });
+    res
+      .clearCookie("mpc_session", cookieOptions({ clearing: true }))
+      .json({ ok: true });
   }),
 );
 R.post(
@@ -249,7 +259,7 @@ R.get(
       [qaCatalog, qaFixturePattern],
     );
     const tests = await query(
-      "SELECT id,name,code,category,sample_type,turnaround_hours,preparation,price_paise,image_url,home_collection FROM lab_tests WHERE active=true AND ($1::boolean OR (code !~* $2 AND name !~* $2)) ORDER BY name",
+      "SELECT id,name,code,category,sample_type,turnaround_hours,preparation,price_paise,image_url,home_collection,component_ids,audience,list_price_paise FROM lab_tests t WHERE active=true AND ($1::boolean OR (code !~* $2 AND name !~* $2)) AND NOT EXISTS (SELECT 1 FROM lab_tests x WHERE x.id=ANY(t.component_ids) AND (NOT x.active OR cardinality(x.component_ids)>0 OR (t.home_collection AND NOT x.home_collection) OR (NOT $1::boolean AND (x.code ~* $2 OR x.name ~* $2)))) ORDER BY name",
       [qaCatalog, qaFixturePattern],
     );
     const programs = await query(
@@ -349,17 +359,71 @@ R.get(
     data.departments = await query("SELECT * FROM departments ORDER BY name");
     data.programs = await query("SELECT * FROM care_programs ORDER BY id");
     data.items = await query("SELECT * FROM inventory_summary ORDER BY name");
-    data.suppliers = await query("SELECT * FROM suppliers ORDER BY name");
+    data.suppliers = ["owner", "pharmacy", "inventory", "accountant"].includes(
+      req.user.role,
+    )
+      ? await query("SELECT * FROM suppliers ORDER BY name")
+      : [];
     if (hasPageOverrides(req.user)) {
-      const allow = (pages, action) => pages.some((page) => canUsePage(req.user, page, action));
+      const allow = (pages, action) =>
+        pages.some((page) => canUsePage(req.user, page, action));
       if (!allow(["inventory"], "read")) {
-        data.items = allow(["appointments", "inventory", "purchases", "pharmacy"], "write")
-          ? data.items.filter((item) => item.active).map(({ id, name, sku, kind, active, tax_bps, prescription_required, selling_price_paise }) => ({ id, name, sku, kind, active, tax_bps, prescription_required, selling_price_paise }))
+        data.items = allow(
+          ["appointments", "inventory", "purchases", "pharmacy", "orders"],
+          "write",
+        )
+          ? data.items
+              .filter((item) => item.active)
+              .map(
+                ({
+                  id,
+                  name,
+                  sku,
+                  kind,
+                  active,
+                  tax_bps,
+                  prescription_required,
+                  selling_price_paise,
+                  barcode,
+                  pack,
+                  hsn_code,
+                  unit,
+                  manufacturer,
+                  mrp_paise,
+                  next_price,
+                  next_tax,
+                  home_delivery,
+                }) => ({
+                  id,
+                  name,
+                  sku,
+                  kind,
+                  active,
+                  tax_bps,
+                  prescription_required,
+                  selling_price_paise,
+                  barcode,
+                  pack,
+                  hsn_code,
+                  unit,
+                  manufacturer,
+                  mrp_paise,
+                  next_price,
+                  next_tax,
+                  home_delivery,
+                }),
+              )
           : [];
       }
-      if (!allow(["inventory", "purchases"], "write")) data.suppliers = [];
-      if (!allow(["lab", "lab-exchange"], "read") && !allow(["lab"], "write")) data.tests = [];
-      if (!allow(["appointments", "patients", "lab", "pharmacy"], "write")) data.referrers = [];
+      if (
+        !allow(["inventory", "purchases"], "write") &&
+        !allow(["purchases"], "read")
+      )
+        data.suppliers = [];
+      if (!allow(["lab", "lab-exchange"], "read") && !allow(["lab"], "write"))
+        data.tests = [];
+      if (!allow(["appointments", "patients", "lab", "pharmacy"], "write"))
+        data.referrers = [];
     }
     res.json(data);
   }),
@@ -588,7 +652,8 @@ R.get(
     const clinical = ["owner", "doctor", "physio"].includes(req.user.role),
       finance = ["owner", "receptionist", "accountant"].includes(req.user.role);
     const data = { patient: p };
-    const allowed = (page) => !hasPageOverrides(req.user) || canUsePage(req.user, page, "read");
+    const allowed = (page) =>
+      !hasPageOverrides(req.user) || canUsePage(req.user, page, "read");
     if ((finance || clinical) && allowed("appointments"))
       data.appointments = await query(
         "SELECT a.*,s.starts_at,d.name AS doctor_name FROM appointments a JOIN doctor_slots s ON s.id=a.slot_id JOIN doctors d ON d.id=s.doctor_id WHERE a.patient_id=$1 ORDER BY s.starts_at DESC",
@@ -603,12 +668,18 @@ R.get(
       data.prescriptions = await prescriptionList("WHERE p.patient_id=$1", [
         pid,
       ]);
-    if ((clinical || ["lab", "lab_manager"].includes(req.user.role)) && allowed("lab"))
+    if (
+      (clinical || ["lab", "lab_manager"].includes(req.user.role)) &&
+      allowed("lab")
+    )
       data.lab_orders = await query(
         "SELECT l.*,d.name AS doctor_name FROM lab_orders l LEFT JOIN doctors d ON d.id=l.doctor_id WHERE patient_id=$1 ORDER BY l.id DESC",
         [pid],
       );
-    if ((finance || ["pharmacy", "lab", "lab_manager"].includes(req.user.role)) && allowed("billing"))
+    if (
+      (finance || ["pharmacy", "lab", "lab_manager"].includes(req.user.role)) &&
+      allowed("billing")
+    )
       data.invoices = await query(
         `SELECT * FROM invoice_balances WHERE patient_id=$1 ${req.user.role === "pharmacy" ? "AND kind='pharmacy'" : ["lab", "lab_manager"].includes(req.user.role) ? "AND kind='lab'" : ""} ORDER BY id DESC`,
         [pid],
@@ -1069,7 +1140,7 @@ R.get(
       params = [(await doctorId(req.user)) || 0];
     }
     const orders = await query(
-      `SELECT l.*,p.name AS patient_name,p.patient_no,p.phone,d.name AS doctor_name,r.name AS referrer_name,(SELECT name FROM lab_partners WHERE id=l.partner_id) AS partner_name,(SELECT id FROM invoices WHERE lab_order_id=l.id) AS invoice_id,(SELECT balance_paise FROM invoice_balances WHERE lab_order_id=l.id) AS balance_paise FROM lab_orders l JOIN patients p ON p.id=l.patient_id LEFT JOIN doctors d ON d.id=l.doctor_id LEFT JOIN referrers r ON r.id=l.referrer_id ${cond} ORDER BY l.id DESC LIMIT 200`,
+      `SELECT l.*,(SELECT starts_at FROM collection_slots WHERE id=l.collection_slot_id) AS collection_at,p.name AS patient_name,p.patient_no,p.phone,d.name AS doctor_name,r.name AS referrer_name,(SELECT name FROM lab_partners WHERE id=l.partner_id) AS partner_name,(SELECT id FROM invoices WHERE lab_order_id=l.id) AS invoice_id,(SELECT balance_paise FROM invoice_balances WHERE lab_order_id=l.id) AS balance_paise FROM lab_orders l JOIN patients p ON p.id=l.patient_id LEFT JOIN doctors d ON d.id=l.doctor_id LEFT JOIN referrers r ON r.id=l.referrer_id ${cond} ORDER BY l.id DESC LIMIT 200`,
       params,
     );
     for (const l of orders) {
@@ -1187,10 +1258,10 @@ R.get(
   A(async (req, res) => {
     const items = await query("SELECT * FROM inventory_summary ORDER BY name");
     const batches = await query(
-      "SELECT b.*,i.name,i.sku,i.image_url,s.name AS supplier_name FROM inventory_batches b JOIN inventory_items i ON i.id=b.item_id LEFT JOIN suppliers s ON s.id=b.supplier_id ORDER BY b.expires_on",
+      "SELECT b.*,i.name,i.sku,i.barcode,i.manufacturer,i.image_url,s.name AS supplier_name,p.bill_number FROM inventory_batches b JOIN inventory_items i ON i.id=b.item_id LEFT JOIN suppliers s ON s.id=b.supplier_id LEFT JOIN purchase_bills p ON p.id=b.purchase_bill_id ORDER BY b.expires_on",
     );
     const movements = await query(
-      "SELECT m.*,i.name,i.sku,i.image_url,b.batch_no,u.name AS actor FROM stock_movements m JOIN inventory_batches b ON b.id=m.batch_id JOIN inventory_items i ON i.id=b.item_id JOIN users u ON u.id=m.created_by ORDER BY m.id DESC LIMIT 100",
+      "SELECT m.*,i.name,i.sku,i.barcode,i.image_url,b.batch_no,u.name AS actor,s.name AS supplier_name,p.bill_number FROM stock_movements m JOIN inventory_batches b ON b.id=m.batch_id JOIN inventory_items i ON i.id=b.item_id JOIN users u ON u.id=m.created_by LEFT JOIN suppliers s ON s.id=b.supplier_id LEFT JOIN purchase_bills p ON p.id=b.purchase_bill_id ORDER BY m.id DESC LIMIT 500",
     );
     res.json({ items, batches, movements });
   }),
@@ -1252,6 +1323,7 @@ R.post(
         prescription_id: id.nullable().optional(),
         doctor_id: id.nullable().optional(),
         referrer_id: id.nullable().optional(),
+        request_key: z.string().uuid().optional(),
         discount_paise: money.default(0),
         items: z
           .array(
@@ -1317,7 +1389,7 @@ R.get(
   A(async (req, res) => {
     const iid = id.parse(req.params.id);
     const [i] = await query(
-      "SELECT i.*,p.name AS patient_name,p.patient_no,p.phone,d.name AS doctor_name,r.name AS referrer_name FROM invoice_balances i LEFT JOIN patients p ON p.id=i.patient_id LEFT JOIN doctors d ON d.id=i.doctor_id LEFT JOIN referrers r ON r.id=i.referrer_id WHERE i.id=$1",
+      "SELECT i.*,(SELECT seller_snapshot FROM invoices WHERE id=i.id) AS seller,p.name AS patient_name,p.patient_no,p.phone,d.name AS doctor_name,r.name AS referrer_name FROM invoice_balances i LEFT JOIN patients p ON p.id=i.patient_id LEFT JOIN doctors d ON d.id=i.doctor_id LEFT JOIN referrers r ON r.id=i.referrer_id WHERE i.id=$1",
       [iid],
     );
     if (!i) fail(404, "Invoice not found.");
@@ -1332,7 +1404,7 @@ R.get(
       [iid],
     );
     const batches = await query(
-      "SELECT m.quantity,b.batch_no,b.expires_on,ii.name FROM stock_movements m JOIN inventory_batches b ON b.id=m.batch_id JOIN inventory_items ii ON ii.id=b.item_id WHERE m.invoice_id=$1",
+      "SELECT m.id,m.quantity,b.batch_no,b.expires_on,ii.name FROM stock_movements m JOIN inventory_batches b ON b.id=m.batch_id JOIN inventory_items ii ON ii.id=b.item_id WHERE m.invoice_id=$1",
       [iid],
     );
     await audit({ query }, req.user, "view", "invoice", iid);
@@ -1605,7 +1677,10 @@ R.post(
       "INSERT INTO users(name,email,password_hash,role,page_access) VALUES($1,$2,$3,$4,$5) RETURNING id,name,email,role,active,page_access",
       [v.name, v.email, hashPassword(v.password), v.role, v.page_access],
     );
-    await audit({ query }, req.user, "create", "user", u.id, { role: u.role, page_access: u.page_access });
+    await audit({ query }, req.user, "create", "user", u.id, {
+      role: u.role,
+      page_access: u.page_access,
+    });
     res.status(201).json(u);
   }),
 );
@@ -1634,9 +1709,11 @@ R.patch(
         [uid],
       );
       if (!old) fail(404, "User not found.");
-      if (old.role === "patient") fail(400, "Manage patient accounts in the patient registry.");
+      if (old.role === "patient")
+        fail(400, "Manage patient accounts in the patient registry.");
       const role = v.role || old.role;
-      const pageAccess = v.page_access ?? (role === old.role ? old.page_access : {});
+      const pageAccess =
+        v.page_access ?? (role === old.role ? old.page_access : {});
       validatePageAccess(role, pageAccess);
       if (v.role && v.role !== old.role)
         await db.query("UPDATE doctors SET user_id=NULL WHERE user_id=$1", [
@@ -1655,7 +1732,10 @@ R.patch(
       );
       if (v.password || role !== old.role || v.active === false)
         await db.query("DELETE FROM sessions WHERE user_id=$1", [uid]);
-      await audit(db, req.user, "update", "user", uid, { role, page_access: pageAccess });
+      await audit(db, req.user, "update", "user", uid, {
+        role,
+        page_access: pageAccess,
+      });
     });
     res.json({ ok: true });
   }),
@@ -1679,6 +1759,9 @@ R.patch(
         phone: z.string().max(30),
         email: z.union([z.string().email(), z.literal("")]),
         opening_hours: z.string().max(200),
+        pharmacy_name: z.string().trim().max(200).optional(),
+        pharmacy_gstin: z.string().trim().max(30).optional(),
+        pharmacy_licence: z.string().trim().max(160).optional(),
         preview_mode: z.boolean(),
       }),
       req,
@@ -1696,7 +1779,7 @@ R.patch(
         "Replace or deactivate the sample doctor profiles before turning off preview mode.",
       );
     const [s] = await query(
-      "UPDATE clinic_settings SET name=$1,tagline=$2,address=$3,phone=$4,email=$5,opening_hours=$6,preview_mode=$7,updated_at=now() WHERE id=1 RETURNING *",
+      "UPDATE clinic_settings SET name=$1,tagline=$2,address=$3,phone=$4,email=$5,opening_hours=$6,preview_mode=$7,pharmacy_name=COALESCE($8,pharmacy_name),pharmacy_gstin=COALESCE($9,pharmacy_gstin),pharmacy_licence=COALESCE($10,pharmacy_licence),updated_at=now() WHERE id=1 RETURNING *",
       [
         v.name,
         v.tagline,
@@ -1705,6 +1788,9 @@ R.patch(
         v.email,
         v.opening_hours,
         v.preview_mode,
+        v.pharmacy_name,
+        v.pharmacy_gstin,
+        v.pharmacy_licence,
       ],
     );
     await audit({ query }, req.user, "update", "clinic_settings", 1);
@@ -1751,6 +1837,9 @@ const catalogs = {
     table: "lab_tests",
     schema: z.object({
       code: text,
+      component_ids: z.array(id).max(40).optional(),
+      audience: z.string().trim().max(100).optional(),
+      list_price_paise: money.optional(),
       name: text,
       category: text,
       sample_type: text,
@@ -1775,6 +1864,13 @@ const catalogs = {
     table: "inventory_items",
     schema: z.object({
       sku: text,
+      barcode: z.string().trim().max(160).optional(),
+      hsn_code: z.string().trim().max(80).optional(),
+      manufacturer: z.string().trim().max(160).optional(),
+      pack: z.string().trim().max(160).optional(),
+      category: z.string().trim().max(160).optional(),
+      rack: z.string().trim().max(100).optional(),
+      mrp_paise: money.optional(),
       name: text,
       generic_name: z.string().max(200).default(""),
       image_url: z
@@ -1803,7 +1899,12 @@ const catalogs = {
       name: text,
       phone: z.string().max(30).default(""),
       email: z.string().max(150).default(""),
-      gstin: z.string().max(30).default(""),
+      gstin: z.string().trim().max(30).default(""),
+      owner_name: z.string().trim().max(160).optional(),
+      contact_name: z.string().trim().max(160).optional(),
+      licence_no: z.string().trim().max(160).optional(),
+      credit_days: z.number().int().min(0).max(730).optional(),
+      notes: z.string().max(2000).optional(),
       address: note,
     }),
   },
@@ -1840,6 +1941,55 @@ async function catalogWrite(req, res) {
     if (!u || !["doctor", "physio"].includes(u.role))
       fail(400, "Link an active doctor or physiotherapist user.");
   }
+  if (req.params.type === "tests") {
+    if (v.list_price_paise && v.list_price_paise < v.price_paise)
+      fail(400, "List price must cover the booking price.");
+    if (v.component_ids?.length) {
+      const ids = v.component_ids;
+      if (
+        ids.length < 2 ||
+        new Set(ids).size !== ids.length ||
+        ids.includes(recordId)
+      )
+        fail(400, "Select at least two different individual tests.");
+      const parts = await query(
+        "SELECT id,home_collection FROM lab_tests WHERE active AND cardinality(component_ids)=0 AND id=ANY($1::bigint[])",
+        [ids],
+      );
+      if (parts.length !== ids.length)
+        fail(400, "Packages can only contain active individual tests.");
+      if (v.home_collection && parts.some((t) => !t.home_collection))
+        fail(400, "Each included test must allow home collection.");
+    }
+    if (
+      recordId &&
+      (!v.active || v.component_ids?.length || !v.home_collection)
+    ) {
+      const [parent] = await query(
+        "SELECT name FROM lab_tests WHERE active AND $1=ANY(component_ids) AND ($2::boolean OR home_collection) LIMIT 1",
+        [recordId, Boolean(!v.active || v.component_ids?.length)],
+      );
+      if (parent) fail(409, "Update the linked package first: " + parent.name);
+    }
+  }
+  if (req.params.type === "items") {
+    if (
+      v.mrp_paise &&
+      v.selling_price_paise +
+        Math.round((v.selling_price_paise * v.tax_bps) / 10000) >
+        v.mrp_paise
+    )
+      fail(400, "Price including tax exceeds MRP.");
+    if (
+      (
+        await query(
+          "SELECT id FROM inventory_items WHERE id<>COALESCE($1,0) AND (lower(sku)=lower($2) OR lower(barcode)=lower($2) OR ($3<>'' AND lower(sku)=lower($3)))",
+          [recordId, v.sku, v.barcode || ""],
+        )
+      ).length
+    )
+      fail(409, "This code or barcode is already in use.");
+  }
   await applyCatalogImage(req.params.type, def.table, v, req.body, recordId);
   const keys = Object.keys(v),
     values = Object.values(v);
@@ -1865,6 +2015,18 @@ async function catalogWrite(req, res) {
   );
   res.status(req.params.id ? 200 : 201).json(rows[0]);
 }
+R.post(
+  "/purchases/catalog/:type",
+  roles("owner", "pharmacy", "inventory"),
+  A(async (req, res) => {
+    if (
+      !canUsePage(req.user, "purchases", "write") ||
+      !["items", "suppliers"].includes(req.params.type)
+    )
+      fail(403, "Purchase entry access required.");
+    return catalogWrite(req, res);
+  }),
+);
 R.post("/admin/catalog/:type", roles("owner"), A(catalogWrite));
 R.put("/admin/catalog/:type/:id", roles("owner"), A(catalogWrite));
 R.get(

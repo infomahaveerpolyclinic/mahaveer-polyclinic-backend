@@ -20,15 +20,17 @@ export async function createInvoice(
     0,
   );
   if (discount_paise > subtotal) fail(400, "Discount cannot exceed subtotal.");
-  // Allocate the discount before tax, including rounding remainder on the last line.
-  let discountRemaining = discount_paise;
+  // Use the cumulative share to avoid allocating a negative net amount to a small last line.
+  let cumulative = 0,
+    allocated = 0;
   const lines = items.map((i, n) => {
     const base = i.quantity * i.unit_price_paise;
-    const discount =
-      n === items.length - 1
-        ? discountRemaining
-        : Math.floor(subtotal ? (discount_paise * base) / subtotal : 0);
-    discountRemaining -= discount;
+    cumulative += base;
+    const share = subtotal
+      ? Number((BigInt(discount_paise) * BigInt(cumulative)) / BigInt(subtotal))
+      : 0;
+    const discount = share - allocated;
+    allocated = share;
     return {
       ...i,
       line_total_paise:
@@ -56,9 +58,14 @@ export async function createInvoice(
       user.id,
     ],
   );
+  if (kind === "pharmacy")
+    await db.query(
+      "UPDATE invoices SET seller_snapshot=(SELECT jsonb_build_object('name',COALESCE(NULLIF(pharmacy_name,''),name),'address',address,'phone',phone,'gstin',pharmacy_gstin,'licence',pharmacy_licence) FROM clinic_settings WHERE id=1) WHERE id=$1",
+      [invoice.id],
+    );
   for (const i of lines)
     await db.query(
-      "INSERT INTO invoice_items(invoice_id,item_id,description,quantity,unit_price_paise,tax_bps,line_total_paise) VALUES($1,$2,$3,$4,$5,$6,$7)",
+      "INSERT INTO invoice_items(invoice_id,item_id,description,quantity,unit_price_paise,tax_bps,line_total_paise,batch_id,hsn_code,mrp_paise) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
       [
         invoice.id,
         i.item_id || null,
@@ -67,6 +74,9 @@ export async function createInvoice(
         i.unit_price_paise,
         i.tax_bps || 0,
         i.line_total_paise,
+        i.batch_id || null,
+        i.hsn_code || "",
+        i.mrp_paise || 0,
       ],
     );
   await audit(db, user, "create", "invoice", invoice.id, {
@@ -81,6 +91,7 @@ export async function dispense(
   {
     patient_id,
     prescription_id,
+    request_key,
     external_prescription_verified = false,
     doctor_buyer = false,
     doctor_id,
@@ -89,6 +100,17 @@ export async function dispense(
     discount_paise = 0,
   },
 ) {
+  if (request_key) {
+    const [request] = await db.query(
+      "INSERT INTO pharmacy_sale_requests(request_key,created_by) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING request_key",
+      [request_key, user.id],
+    );
+    if (!request)
+      fail(
+        409,
+        "This sale was already submitted. Check sales history before dispensing again.",
+      );
+  }
   // Lock a prescription before reading remaining quantities, then lock every inventory item in stable order.
   let prescription;
   if (prescription_id) {
@@ -151,7 +173,10 @@ export async function dispense(
         unit_price_paise: Number(
           b.selling_price_paise ?? item.selling_price_paise,
         ),
-        tax_bps: item.tax_bps,
+        tax_bps: b.tax_bps ?? item.tax_bps,
+        batch_id: b.id,
+        hsn_code: b.hsn_code ?? item.hsn_code,
+        mrp_paise: b.mrp_paise ?? item.mrp_paise,
       });
       left -= qty;
     }
@@ -180,6 +205,11 @@ export async function dispense(
     items: lines,
     discount_paise,
   });
+  if (request_key)
+    await db.query(
+      "UPDATE pharmacy_sale_requests SET invoice_id=$2 WHERE request_key=$1",
+      [request_key, invoice.id],
+    );
   for (const a of allocations)
     await db.query(
       "INSERT INTO stock_movements(batch_id,quantity,kind,reason,invoice_id,created_by) VALUES($1,$2,'dispense','Pharmacy sale',$3,$4)",

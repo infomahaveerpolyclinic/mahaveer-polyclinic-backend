@@ -8,11 +8,19 @@ process.env.DATABASE_URL = "";
 process.env.CLOUDINARY_URL = "";
 process.env.CLOUDINARY_ASSET_FOLDER = "";
 for (const key of [
-  "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET",
-  "WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_TEMPLATES_JSON",
-  "WHATSAPP_APP_SECRET", "WHATSAPP_VERIFY_TOKEN",
-]) process.env[key] = "";
-globalThis.fetch = async () => { throw new Error("External HTTP is disabled in local QA"); };
+  "RAZORPAY_KEY_ID",
+  "RAZORPAY_KEY_SECRET",
+  "RAZORPAY_WEBHOOK_SECRET",
+  "WHATSAPP_ACCESS_TOKEN",
+  "WHATSAPP_PHONE_NUMBER_ID",
+  "WHATSAPP_TEMPLATES_JSON",
+  "WHATSAPP_APP_SECRET",
+  "WHATSAPP_VERIFY_TOKEN",
+])
+  process.env[key] = "";
+globalThis.fetch = async () => {
+  throw new Error("External HTTP is disabled in local QA");
+};
 process.env.PGLITE_PATH = "memory://";
 process.env.AUTH_SECRET = "test-only-secret-".repeat(6);
 process.env.APP_ORIGINS =
@@ -737,9 +745,15 @@ test("paid refreshment sales update stock and can be retrieved as walk-in bills"
 });
 test("refreshment retries reserve one invoice and decrement stock once for both complimentary and paid sales", async () => {
   for (const price of [0, 1000]) {
-    const item = ok(await call("owner", "post", "/ops/catalog/refreshments", {
-      name: "Retry fixture " + price, price_paise: price, stock: 4, active: true, image_url: catalogPhoto,
-    }));
+    const item = ok(
+      await call("owner", "post", "/ops/catalog/refreshments", {
+        name: "Retry fixture " + price,
+        price_paise: price,
+        stock: 4,
+        active: true,
+        image_url: catalogPhoto,
+      }),
+    );
     const sale = {
       items: [{ id: item.id, quantity: 1 }],
       method: "cash",
@@ -747,11 +761,26 @@ test("refreshment retries reserve one invoice and decrement stock once for both 
       expected_total_paise: price,
     };
     const endpoint = "/refreshments/sales";
-    const incorrectTotal = await call("receptionist", "post", endpoint, { ...sale, expected_total_paise: price + 1 });
+    const incorrectTotal = await call("receptionist", "post", endpoint, {
+      ...sale,
+      expected_total_paise: price + 1,
+    });
     assert.equal(incorrectTotal.status, 409);
     assert.match(incorrectTotal.body.error, /total changed/);
-    assert.equal((await query("SELECT stock FROM refreshments WHERE id=$1", [item.id]))[0].stock, 4);
-    assert.equal((await query("SELECT count(*) AS n FROM refreshment_sale_requests WHERE request_key=$1", [sale.idempotency_key]))[0].n, 0);
+    assert.equal(
+      (await query("SELECT stock FROM refreshments WHERE id=$1", [item.id]))[0]
+        .stock,
+      4,
+    );
+    assert.equal(
+      (
+        await query(
+          "SELECT count(*) AS n FROM refreshment_sale_requests WHERE request_key=$1",
+          [sale.idempotency_key],
+        )
+      )[0].n,
+      0,
+    );
 
     const results = await Promise.all([
       call("receptionist", "post", endpoint, sale),
@@ -759,55 +788,163 @@ test("refreshment retries reserve one invoice and decrement stock once for both 
     ]);
     assert.deepEqual(results.map((r) => r.status).sort(), [201, 409]);
     const invoice = results.find((r) => r.status === 201).body;
-    assert.equal((await call("receptionist", "post", endpoint, sale)).status, 409);
-    assert.equal((await query("SELECT stock FROM refreshments WHERE id=$1", [item.id]))[0].stock, 3);
-    assert.deepEqual(await query("SELECT invoice_id FROM refreshment_sale_items WHERE refreshment_id=$1", [item.id]), [{ invoice_id: invoice.id }]);
-    assert.equal(Number((await query("SELECT count(*) AS n FROM payments WHERE invoice_id=$1", [invoice.id]))[0].n), price ? 1 : 0);
+    assert.equal(
+      (await call("receptionist", "post", endpoint, sale)).status,
+      409,
+    );
+    assert.equal(
+      (await query("SELECT stock FROM refreshments WHERE id=$1", [item.id]))[0]
+        .stock,
+      3,
+    );
+    assert.deepEqual(
+      await query(
+        "SELECT invoice_id FROM refreshment_sale_items WHERE refreshment_id=$1",
+        [item.id],
+      ),
+      [{ invoice_id: invoice.id }],
+    );
+    assert.equal(
+      Number(
+        (
+          await query(
+            "SELECT count(*) AS n FROM payments WHERE invoice_id=$1",
+            [invoice.id],
+          )
+        )[0].n,
+      ),
+      price ? 1 : 0,
+    );
   }
 });
 test("refreshment POS checks UPI reference, full payment, stale totals and atomic stock updates", async () => {
-  const item = ok(await call("owner", "post", "/ops/catalog/refreshments", {
-    name: "Counter UPI fixture", price_paise: 2250, stock: 3, active: true, image_url: catalogPhoto,
-  }));
-  const base = { items: [{ id: item.id, quantity: 2 }], method: "upi", idempotency_key: randomUUID(), expected_total_paise: 4500 };
-  assert.equal((await call("receptionist", "post", "/refreshments/sales", base)).status, 400);
-  assert.equal((await query("SELECT stock FROM refreshments WHERE id=$1", [item.id]))[0].stock, 3);
-  const bad = await call("receptionist", "post", "/refreshments/sales", { ...base, reference: "UPI-TEST-PAID", expected_total_paise: 1 });
+  const item = ok(
+    await call("owner", "post", "/ops/catalog/refreshments", {
+      name: "Counter UPI fixture",
+      price_paise: 2250,
+      stock: 3,
+      active: true,
+      image_url: catalogPhoto,
+    }),
+  );
+  const base = {
+    items: [{ id: item.id, quantity: 2 }],
+    method: "upi",
+    idempotency_key: randomUUID(),
+    expected_total_paise: 4500,
+  };
+  assert.equal(
+    (await call("receptionist", "post", "/refreshments/sales", base)).status,
+    400,
+  );
+  assert.equal(
+    (await query("SELECT stock FROM refreshments WHERE id=$1", [item.id]))[0]
+      .stock,
+    3,
+  );
+  const bad = await call("receptionist", "post", "/refreshments/sales", {
+    ...base,
+    reference: "UPI-TEST-PAID",
+    expected_total_paise: 1,
+  });
   assert.equal(bad.status, 409);
-  assert.equal((await query("SELECT stock FROM refreshments WHERE id=$1", [item.id]))[0].stock, 3);
-  const paid = ok(await call("receptionist", "post", "/refreshments/sales", { ...base, reference: "UPI-TEST-PAID" }), 201);
-  assert.equal((await query("SELECT stock FROM refreshments WHERE id=$1", [item.id]))[0].stock, 1);
-  const [payment] = await query("SELECT amount_paise,method,reference FROM payments WHERE invoice_id=$1", [paid.id]);
+  assert.equal(
+    (await query("SELECT stock FROM refreshments WHERE id=$1", [item.id]))[0]
+      .stock,
+    3,
+  );
+  const paid = ok(
+    await call("receptionist", "post", "/refreshments/sales", {
+      ...base,
+      reference: "UPI-TEST-PAID",
+    }),
+    201,
+  );
+  assert.equal(
+    (await query("SELECT stock FROM refreshments WHERE id=$1", [item.id]))[0]
+      .stock,
+    1,
+  );
+  const [payment] = await query(
+    "SELECT amount_paise,method,reference FROM payments WHERE invoice_id=$1",
+    [paid.id],
+  );
   assert.equal(Number(payment.amount_paise), 4500);
   assert.equal(payment.method, "upi");
   assert.equal(payment.reference, "UPI-TEST-PAID");
-  const insufficient = await call("receptionist", "post", "/refreshments/sales", {
-    items: [{ id: item.id, quantity: 2 }], method: "cash", idempotency_key: randomUUID(), expected_total_paise: 4500,
-  });
+  const insufficient = await call(
+    "receptionist",
+    "post",
+    "/refreshments/sales",
+    {
+      items: [{ id: item.id, quantity: 2 }],
+      method: "cash",
+      idempotency_key: randomUUID(),
+      expected_total_paise: 4500,
+    },
+  );
   assert.equal(insufficient.status, 409);
   assert.match(insufficient.body.error, /Only 1 unit/);
-  assert.equal((await query("SELECT stock FROM refreshments WHERE id=$1", [item.id]))[0].stock, 1);
+  assert.equal(
+    (await query("SELECT stock FROM refreshments WHERE id=$1", [item.id]))[0]
+      .stock,
+    1,
+  );
 });
 test("Owner manages refreshments while reception sells and owner reports reconcile", async () => {
   const catalog = "/ops/catalog/refreshments";
   const overview = "/refreshments/overview";
-  const product = { name: "Counter permissions fixture", price_paise: 2500, stock: 8, active: true, image_url: catalogPhoto };
+  const product = {
+    name: "Counter permissions fixture",
+    price_paise: 2500,
+    stock: 8,
+    active: true,
+    image_url: catalogPhoto,
+  };
   const staffId = actors.receptionist.user.id;
-  ok(await call("owner", "patch", "/admin/users/" + staffId, { page_access: { refreshments: "read" } }));
+  ok(
+    await call("owner", "patch", "/admin/users/" + staffId, {
+      page_access: { refreshments: "read" },
+    }),
+  );
   try {
-    assert.equal((await call("receptionist", "post", catalog, product)).status, 403);
-    ok(await call("owner", "patch", "/admin/users/" + staffId, { page_access: { refreshments: "write" } }));
-    assert.equal((await call("receptionist", "get", "/refreshments")).status, 403);
-    assert.equal((await call("receptionist", "post", catalog, product)).status, 403);
+    assert.equal(
+      (await call("receptionist", "post", catalog, product)).status,
+      403,
+    );
+    ok(
+      await call("owner", "patch", "/admin/users/" + staffId, {
+        page_access: { refreshments: "write" },
+      }),
+    );
+    assert.equal(
+      (await call("receptionist", "get", "/refreshments")).status,
+      403,
+    );
+    assert.equal(
+      (await call("receptionist", "post", catalog, product)).status,
+      403,
+    );
     const row = ok(await call("owner", "post", catalog, product));
     assert.equal(row.image_url, catalogPhoto);
-    assert.equal((await call("receptionist", "put", catalog + "/" + row.id, product)).status, 403);
+    assert.equal(
+      (await call("receptionist", "put", catalog + "/" + row.id, product))
+        .status,
+      403,
+    );
     assert.equal((await call("receptionist", "get", overview)).status, 403);
     const readReport = async () => ok(await call("owner", "get", overview));
     const before = await readReport();
     assert.equal(before.products.find((p) => p.id === row.id).stock, 8);
-    const sale = { items: [{ id: row.id, quantity: 3 }], method: "cash", idempotency_key: randomUUID() };
-    assert.equal((await call("owner", "post", "/refreshments/sales", sale)).status, 403);
+    const sale = {
+      items: [{ id: row.id, quantity: 3 }],
+      method: "cash",
+      idempotency_key: randomUUID(),
+    };
+    assert.equal(
+      (await call("owner", "post", "/refreshments/sales", sale)).status,
+      403,
+    );
     ok(await call("receptionist", "post", "/refreshments/sales", sale), 201);
     const after = await readReport();
     assert.equal(after.units_sold, before.units_sold + 3);
@@ -818,13 +955,44 @@ test("Owner manages refreshments while reception sells and owner reports reconci
     const recorded = after.products.find((p) => p.id === row.id);
     assert.equal(recorded.stock, 5);
     assert.equal(recorded.units_sold, 3);
-    assert.equal((await call("owner", "put", catalog + "/" + row.id, { ...product, expected_stock: 8 })).status, 409);
-    ok(await call("owner", "put", catalog + "/" + row.id, { ...product, stock: 5, active: false, expected_stock: 5 }));
-    assert.equal((await readReport()).products.find((p) => p.id === row.id).units_sold, 3);
-    assert.equal(ok(await call("owner", "get", overview + "?from=2000-01-01&to=2000-01-02")).units_sold, 0);
-    assert.equal((await call("owner", "get", overview + "?from=2000-01-02&to=2000-01-01")).status, 400);
+    assert.equal(
+      (
+        await call("owner", "put", catalog + "/" + row.id, {
+          ...product,
+          expected_stock: 8,
+        })
+      ).status,
+      409,
+    );
+    ok(
+      await call("owner", "put", catalog + "/" + row.id, {
+        ...product,
+        stock: 5,
+        active: false,
+        expected_stock: 5,
+      }),
+    );
+    assert.equal(
+      (await readReport()).products.find((p) => p.id === row.id).units_sold,
+      3,
+    );
+    assert.equal(
+      ok(
+        await call("owner", "get", overview + "?from=2000-01-01&to=2000-01-02"),
+      ).units_sold,
+      0,
+    );
+    assert.equal(
+      (await call("owner", "get", overview + "?from=2000-01-02&to=2000-01-01"))
+        .status,
+      400,
+    );
   } finally {
-    ok(await call("owner", "patch", "/admin/users/" + staffId, { page_access: {} }));
+    ok(
+      await call("owner", "patch", "/admin/users/" + staffId, {
+        page_access: {},
+      }),
+    );
   }
 });
 test("doctor buyer discount is server controlled and tracked separately from referral", async () => {
@@ -1146,10 +1314,18 @@ test("laboratory lookup supports exact patient identifiers before creating a lab
 
 test("patient sign-in can replace an existing staff session without stale-CSRF failure", async () => {
   const agent = request.agent(app);
-  ok(await agent.post("/api/auth/login").set("Origin", origin)
-    .send({ email: "inventory@example.test", password }));
-  const patient = ok(await agent.post("/api/patient/auth/login").set("Origin", origin)
-    .send({ email: "patient@example.test", password }));
+  ok(
+    await agent
+      .post("/api/auth/login")
+      .set("Origin", origin)
+      .send({ email: "inventory@example.test", password }),
+  );
+  const patient = ok(
+    await agent
+      .post("/api/patient/auth/login")
+      .set("Origin", origin)
+      .send({ email: "patient@example.test", password }),
+  );
   assert.equal(patient.user.role, "patient");
   assert.equal((await agent.get("/api/catalog")).status, 403);
 });
@@ -1157,10 +1333,9 @@ test("patient sign-in can replace an existing staff session without stale-CSRF f
 test("partial appointment refund keeps the booking and token active until a separate cancellation", async () => {
   const b = await book("patient", await makeSlot(f.nextDay, 300));
   ok(await pay(b.invoice_id, "owner", 50000), 201);
-  const [before] = await query(
-    "SELECT status FROM appointments WHERE id=$1",
-    [b.id],
-  );
+  const [before] = await query("SELECT status FROM appointments WHERE id=$1", [
+    b.id,
+  ]);
   const [queueBefore] = await query(
     "SELECT id,status FROM queue_tokens WHERE appointment_id=$1",
     [b.id],
@@ -1178,10 +1353,9 @@ test("partial appointment refund keeps the booking and token active until a sepa
     }),
     201,
   );
-  const [after] = await query(
-    "SELECT status FROM appointments WHERE id=$1",
-    [b.id],
-  );
+  const [after] = await query("SELECT status FROM appointments WHERE id=$1", [
+    b.id,
+  ]);
   const [queueAfter] = await query(
     "SELECT id,status FROM queue_tokens WHERE appointment_id=$1",
     [b.id],
@@ -1202,7 +1376,12 @@ test("partial appointment refund keeps the booking and token active until a sepa
   );
   assert.equal(Number(balanced.balance_paise), 0);
   assert.equal(
-    (await query("SELECT count(*) AS n FROM queue_tokens WHERE appointment_id=$1", [b.id]))[0].n,
+    (
+      await query(
+        "SELECT count(*) AS n FROM queue_tokens WHERE appointment_id=$1",
+        [b.id],
+      )
+    )[0].n,
     1,
   );
 });
@@ -1222,19 +1401,42 @@ test("anonymous public catalog excludes QA-only clinicians and lab fixtures", as
 });
 
 test("numbered QA fixtures stay out of guest lists while clinician, lab and pharmacy fixtures remain administrable", async () => {
-  const doctor = ok(await call("owner", "post", "/admin/catalog/doctors", {
-    name: "QA3-DEC05A-Clinician", qualification: "Synthetic", specialization: "Audit",
-    experience_years: 1, consultation_fee_paise: 4500,
-  }), 201);
-  const lab = ok(await call("owner", "post", "/admin/catalog/tests", {
-    code: "QA3-DEC05A-LAB", name: "Numbered fixture test", image_url: catalogPhoto, category: "Audit",
-    sample_type: "Synthetic", turnaround_hours: 2, price_paise: 3100,
-  }), 201);
-  const med = ok(await call("owner", "post", "/admin/catalog/items", {
-    sku: "QA3-DEC05A-MED", name: "Numbered fixture medicine", image_url: catalogPhoto, kind: "medicine",
-    unit: "pack", prescription_required: false, selling_price_paise: 1400,
-    tax_bps: 0, reorder_level: 2,
-  }), 201);
+  const doctor = ok(
+    await call("owner", "post", "/admin/catalog/doctors", {
+      name: "QA3-DEC05A-Clinician",
+      qualification: "Synthetic",
+      specialization: "Audit",
+      experience_years: 1,
+      consultation_fee_paise: 4500,
+    }),
+    201,
+  );
+  const lab = ok(
+    await call("owner", "post", "/admin/catalog/tests", {
+      code: "QA3-DEC05A-LAB",
+      name: "Numbered fixture test",
+      image_url: catalogPhoto,
+      category: "Audit",
+      sample_type: "Synthetic",
+      turnaround_hours: 2,
+      price_paise: 3100,
+    }),
+    201,
+  );
+  const med = ok(
+    await call("owner", "post", "/admin/catalog/items", {
+      sku: "QA3-DEC05A-MED",
+      name: "Numbered fixture medicine",
+      image_url: catalogPhoto,
+      kind: "medicine",
+      unit: "pack",
+      prescription_required: false,
+      selling_price_paise: 1400,
+      tax_bps: 0,
+      reorder_level: 2,
+    }),
+    201,
+  );
   const staffCatalog = ok(await call("owner", "get", "/catalog"));
   assert.ok(staffCatalog.doctors.some((row) => row.id === doctor.id));
   assert.ok(staffCatalog.tests.some((row) => row.id === lab.id));
@@ -1253,58 +1455,126 @@ test("numbered QA fixtures stay out of guest lists while clinician, lab and phar
 
 const catalogCases = [
   {
-    type: "departments", table: "departments", duplicate: true, deactivation: true,
-    values: { name: "QA Department desk", description: "Synthetic clinic department" },
+    type: "departments",
+    table: "departments",
+    duplicate: true,
+    deactivation: true,
+    values: {
+      name: "QA Department desk",
+      description: "Synthetic clinic department",
+    },
   },
   {
-    type: "doctors", table: "doctors", deactivation: true,
-    values: { name: "QA Clinician desk", qualification: "Synthetic", specialization: "Teaching",
-      experience_years: 2, consultation_fee_paise: 13000 },
+    type: "doctors",
+    table: "doctors",
+    deactivation: true,
+    values: {
+      name: "QA Clinician desk",
+      qualification: "Synthetic",
+      specialization: "Teaching",
+      experience_years: 2,
+      consultation_fee_paise: 13000,
+    },
   },
   {
-    type: "tests", table: "lab_tests", duplicate: true, deactivation: true,
-    values: { code: "QA-LAB-DESK", name: "QA Lab test desk", image_url: catalogPhoto, category: "Synthetic", sample_type: "Sample",
-      turnaround_hours: 3, price_paise: 3500 },
+    type: "tests",
+    table: "lab_tests",
+    duplicate: true,
+    deactivation: true,
+    values: {
+      code: "QA-LAB-DESK",
+      name: "QA Lab test desk",
+      image_url: catalogPhoto,
+      category: "Synthetic",
+      sample_type: "Sample",
+      turnaround_hours: 3,
+      price_paise: 3500,
+    },
   },
   {
-    type: "items", table: "inventory_items", duplicate: true, deactivation: true,
-    values: { sku: "QA-MED-DESK", name: "QA Medicine desk", image_url: catalogPhoto, kind: "medicine", unit: "pack",
-      prescription_required: false, selling_price_paise: 2500, tax_bps: 0, reorder_level: 3 },
+    type: "items",
+    table: "inventory_items",
+    duplicate: true,
+    deactivation: true,
+    values: {
+      sku: "QA-MED-DESK",
+      name: "QA Medicine desk",
+      image_url: catalogPhoto,
+      kind: "medicine",
+      unit: "pack",
+      prescription_required: false,
+      selling_price_paise: 2500,
+      tax_bps: 0,
+      reorder_level: 3,
+    },
   },
   {
-    type: "referrers", table: "referrers", deactivation: true,
-    values: { name: "QA Referral desk", kind: "other", organization: "Synthetic" },
+    type: "referrers",
+    table: "referrers",
+    deactivation: true,
+    values: {
+      name: "QA Referral desk",
+      kind: "other",
+      organization: "Synthetic",
+    },
   },
   {
-    type: "suppliers", table: "suppliers",
+    type: "suppliers",
+    table: "suppliers",
     values: { name: "QA Supplier desk", email: "synthetic@example.test" },
   },
   {
-    type: "programs", table: "care_programs", deactivation: true,
-    values: { name: "QA Program desk", category: "Synthetic", description: "Audit program" },
+    type: "programs",
+    table: "care_programs",
+    deactivation: true,
+    values: {
+      name: "QA Program desk",
+      category: "Synthetic",
+      description: "Audit program",
+    },
   },
 ];
 
 for (const { type, table, values, duplicate, deactivation } of catalogCases) {
   test("Admin catalog lifecycle " + type, async () => {
     const path = "/admin/catalog/" + type;
-    assert.equal((await call("owner", "post", path, { ...values, name: "" })).status, 400);
-    assert.equal((await call("receptionist", "post", path, values)).status, 403);
+    assert.equal(
+      (await call("owner", "post", path, { ...values, name: "" })).status,
+      400,
+    );
+    assert.equal(
+      (await call("receptionist", "post", path, values)).status,
+      403,
+    );
     const record = ok(await call("owner", "post", path, values), 201);
     async function catalogRecord() {
-      return ok(await call("owner", "get", "/catalog"))[type].find((row) => row.id === record.id);
+      return ok(await call("owner", "get", "/catalog"))[type].find(
+        (row) => row.id === record.id,
+      );
     }
     assert.equal((await catalogRecord()).name, values.name);
-    if (duplicate) assert.equal((await call("owner", "post", path, values)).status, 409);
+    if (duplicate)
+      assert.equal((await call("owner", "post", path, values)).status, 409);
     const name = values.name + " edited";
     ok(await call("owner", "put", path + "/" + record.id, { ...values, name }));
     assert.equal((await catalogRecord()).name, name);
-    const [saved] = await query("SELECT name FROM " + table + " WHERE id=$1", [record.id]);
+    const [saved] = await query("SELECT name FROM " + table + " WHERE id=$1", [
+      record.id,
+    ]);
     assert.equal(saved.name, name);
     if (deactivation) {
-      ok(await call("owner", "put", path + "/" + record.id, { ...values, name, active: false }));
+      ok(
+        await call("owner", "put", path + "/" + record.id, {
+          ...values,
+          name,
+          active: false,
+        }),
+      );
       assert.equal((await catalogRecord()).active, false);
-      const [disabled] = await query("SELECT active FROM " + table + " WHERE id=$1", [record.id]);
+      const [disabled] = await query(
+        "SELECT active FROM " + table + " WHERE id=$1",
+        [record.id],
+      );
       assert.equal(disabled.active, false);
     }
   });
@@ -1312,51 +1582,139 @@ for (const { type, table, values, duplicate, deactivation } of catalogCases) {
 
 test("Admin registers and searches patients, updates fields, persists and prevents duplicates", async () => {
   const fixture = {
-    name: "Synthetic Registry Patient", phone: "910000000071", date_of_birth: "1990-02-01",
-    gender: "unspecified", consent: true, address: "Synthetic record",
+    name: "Synthetic Registry Patient",
+    phone: "910000000071",
+    date_of_birth: "1990-02-01",
+    gender: "unspecified",
+    consent: true,
+    address: "Synthetic record",
   };
-  assert.equal((await call("owner", "post", "/patients", { ...fixture, consent: false })).status, 400);
-  assert.equal((await call("pharmacy", "post", "/patients", fixture)).status, 403);
+  assert.equal(
+    (await call("owner", "post", "/patients", { ...fixture, consent: false }))
+      .status,
+    400,
+  );
+  assert.equal(
+    (await call("pharmacy", "post", "/patients", fixture)).status,
+    403,
+  );
   const patient = ok(await call("owner", "post", "/patients", fixture), 201);
   assert.equal((await call("owner", "post", "/patients", fixture)).status, 409);
   const search = "/patients?q=" + encodeURIComponent(patient.patient_no);
-  assert.ok(ok(await call("owner", "get", search)).rows.some((row) => row.id === patient.id));
-  const updated = { ...fixture, name: "Synthetic Registry Patient Updated", address: "Updated synthetic address" };
+  assert.ok(
+    ok(await call("owner", "get", search)).rows.some(
+      (row) => row.id === patient.id,
+    ),
+  );
+  const updated = {
+    ...fixture,
+    name: "Synthetic Registry Patient Updated",
+    address: "Updated synthetic address",
+  };
   ok(await call("owner", "patch", "/patients/" + patient.id, updated));
-  assert.equal(ok(await call("owner", "get", search)).rows[0].name, updated.name);
-  assert.equal((await query("SELECT address FROM patients WHERE id=$1", [patient.id]))[0].address, updated.address);
+  assert.equal(
+    ok(await call("owner", "get", search)).rows[0].name,
+    updated.name,
+  );
+  assert.equal(
+    (await query("SELECT address FROM patients WHERE id=$1", [patient.id]))[0]
+      .address,
+    updated.address,
+  );
 });
 
 test("Admin creates a staff account, changes permission, reloads state and disables sign-in", async () => {
-  const account = { name: "Synthetic Staff Lifecycle", email: "lifecycle@example.test", password, role: "receptionist" };
-  assert.equal((await call("owner", "post", "/admin/users", { ...account, password: "short" })).status, 400);
-  assert.equal((await call("inventory", "post", "/admin/users", account)).status, 403);
+  const account = {
+    name: "Synthetic Staff Lifecycle",
+    email: "lifecycle@example.test",
+    password,
+    role: "receptionist",
+  };
+  assert.equal(
+    (
+      await call("owner", "post", "/admin/users", {
+        ...account,
+        password: "short",
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (await call("inventory", "post", "/admin/users", account)).status,
+    403,
+  );
   const user = ok(await call("owner", "post", "/admin/users", account), 201);
-  assert.equal((await call("owner", "post", "/admin/users", account)).status, 409);
-  const readUser = async () => ok(await call("owner", "get", "/admin/users")).find((row) => row.id === user.id);
+  assert.equal(
+    (await call("owner", "post", "/admin/users", account)).status,
+    409,
+  );
+  const readUser = async () =>
+    ok(await call("owner", "get", "/admin/users")).find(
+      (row) => row.id === user.id,
+    );
   assert.equal((await readUser()).role, "receptionist");
-  ok(await call("owner", "patch", "/admin/users/" + user.id, { role: "inventory" }));
+  ok(
+    await call("owner", "patch", "/admin/users/" + user.id, {
+      role: "inventory",
+    }),
+  );
   assert.equal((await readUser()).role, "inventory");
-  ok(await call("owner", "patch", "/admin/users/" + user.id, { active: false }));
+  ok(
+    await call("owner", "patch", "/admin/users/" + user.id, { active: false }),
+  );
   assert.equal((await readUser()).active, false);
-  assert.equal((await query("SELECT active FROM users WHERE id=$1", [user.id]))[0].active, false);
-  assert.equal((await call(null, "post", "/auth/login", { email: account.email, password })).status, 401);
+  assert.equal(
+    (await query("SELECT active FROM users WHERE id=$1", [user.id]))[0].active,
+    false,
+  );
+  assert.equal(
+    (
+      await call(null, "post", "/auth/login", {
+        email: account.email,
+        password,
+      })
+    ).status,
+    401,
+  );
 });
 
 test("Admin creates an availability range, refreshes the list and blocks a slot", async () => {
-  const body = { doctor_id: Number(f.doctor.id), date: dayIST(new Date(Date.now() + 86400000 * 8)),
-    start: "10:00", end: "10:30", minutes: 10 };
-  assert.equal((await call("owner", "post", "/slots", { ...body, end: body.start })).status, 400);
+  const body = {
+    doctor_id: Number(f.doctor.id),
+    date: dayIST(new Date(Date.now() + 86400000 * 8)),
+    start: "10:00",
+    end: "10:30",
+    minutes: 10,
+  };
+  assert.equal(
+    (await call("owner", "post", "/slots", { ...body, end: body.start }))
+      .status,
+    400,
+  );
   assert.equal((await call("inventory", "post", "/slots", body)).status, 403);
   const records = ok(await call("owner", "post", "/slots", body), 201);
   assert.equal(records.length, 3);
   assert.deepEqual(ok(await call("owner", "post", "/slots", body), 201), []);
   const slot = records[0];
   const list = "/slots?doctor_id=" + body.doctor_id;
-  assert.ok(ok(await call("owner", "get", list)).some((row) => row.id === slot.id && row.available));
+  assert.ok(
+    ok(await call("owner", "get", list)).some(
+      (row) => row.id === slot.id && row.available,
+    ),
+  );
   ok(await call("owner", "patch", "/slots/" + slot.id, { available: false }));
-  assert.ok(ok(await call("owner", "get", list)).some((row) => row.id === slot.id && !row.available));
-  const publicSlots = ok(await call(null, "get", "/public/slots?doctor_id=" + body.doctor_id + "&date=" + body.date));
+  assert.ok(
+    ok(await call("owner", "get", list)).some(
+      (row) => row.id === slot.id && !row.available,
+    ),
+  );
+  const publicSlots = ok(
+    await call(
+      null,
+      "get",
+      "/public/slots?doctor_id=" + body.doctor_id + "&date=" + body.date,
+    ),
+  );
   assert.ok(!publicSlots.some((row) => row.id === slot.id));
 });
 
@@ -1366,14 +1724,28 @@ test("Notification retry changes an eligible staging record and preserves disabl
     [f.patient.id, f.patient.phone],
   );
   const outbox = ok(await call("owner", "get", "/ops/notifications"));
-  assert.ok(outbox.rows.some((row) => row.id === item.id && row.status === "blocked"));
+  assert.ok(
+    outbox.rows.some((row) => row.id === item.id && row.status === "blocked"),
+  );
   assert.equal(outbox.configured, false);
   const path = "/ops/notifications/" + item.id + "/retry";
   assert.equal((await call("receptionist", "post", path, {})).status, 403);
   ok(await call("owner", "post", path, {}));
   assert.equal((await call("owner", "post", path, {})).status, 409);
-  assert.equal(ok(await call("owner", "get", "/ops/notifications")).rows.find((row) => row.id === item.id).status, "pending");
-  assert.equal((await query("SELECT status FROM notification_outbox WHERE id=$1", [item.id]))[0].status, "pending");
+  assert.equal(
+    ok(await call("owner", "get", "/ops/notifications")).rows.find(
+      (row) => row.id === item.id,
+    ).status,
+    "pending",
+  );
+  assert.equal(
+    (
+      await query("SELECT status FROM notification_outbox WHERE id=$1", [
+        item.id,
+      ])
+    )[0].status,
+    "pending",
+  );
 });
 
 test("Scoped physiotherapy worklists and completed sessions reconcile to Patient My Care and bills", async () => {
@@ -1382,166 +1754,443 @@ test("Scoped physiotherapy worklists and completed sessions reconcile to Patient
     "INSERT INTO doctors(name,qualification,specialization,consultation_fee_paise,user_id) VALUES('Synthetic Physio','Synthetic','Physiotherapy',3100,$1) RETURNING id",
     [actors.physio.user.id],
   );
-  const slots = ok(await call("physio", "post", "/slots", {
-    doctor_id: Number(physio.id), date: dayIST(new Date(Date.now() + 86400000 * 9)),
-    start: "09:00", end: "09:20", minutes: 20,
-  }), 201);
+  const slots = ok(
+    await call("physio", "post", "/slots", {
+      doctor_id: Number(physio.id),
+      date: dayIST(new Date(Date.now() + 86400000 * 9)),
+      start: "09:00",
+      end: "09:20",
+      minutes: 20,
+    }),
+    201,
+  );
   const appointment = await book("patient2", slots[0]);
   ok(await pay(appointment.invoice_id, "accountant", 3100), 201);
-  const plan = ok(await call("physio", "post", "/rehab", {
-    patient_id: Number(f.patient2.id), title: "Synthetic mobility plan", goals: "Synthetic QA",
-    planned_sessions: 1, session_fee_paise: 5000,
-  }), 201);
-  const session = ok(await call("physio", "post", "/rehab/" + plan.id + "/sessions", {
-    session_date: today(), notes: "Synthetic completed session", pain_score: 2,
-  }), 201);
+  const plan = ok(
+    await call("physio", "post", "/rehab", {
+      patient_id: Number(f.patient2.id),
+      title: "Synthetic mobility plan",
+      goals: "Synthetic QA",
+      planned_sessions: 1,
+      session_fee_paise: 5000,
+    }),
+    201,
+  );
+  const session = ok(
+    await call("physio", "post", "/rehab/" + plan.id + "/sessions", {
+      session_date: today(),
+      notes: "Synthetic completed session",
+      pain_score: 2,
+    }),
+    201,
+  );
   const myCare = ok(await call("patient2", "get", "/patient/rehab"));
   assert.ok(myCare.some((row) => row.id === plan.id));
-  assert.ok(ok(await call("patient2", "get", "/patient/bills")).some((row) => row.id === session.invoice_id));
-  const registered = ok(await call("receptionist", "get", "/rehab")).find((row) => row.id === plan.id);
+  assert.ok(
+    ok(await call("patient2", "get", "/patient/bills")).some(
+      (row) => row.id === session.invoice_id,
+    ),
+  );
+  const registered = ok(await call("receptionist", "get", "/rehab")).find(
+    (row) => row.id === plan.id,
+  );
   assert.equal(registered.goals, undefined);
-  assert.ok(!ok(await call("doctor", "get", "/rehab")).some((row) => row.id === plan.id));
-  assert.equal(ok(await call("accountant", "get", "/invoices/" + session.invoice_id)).invoice.kind, "physio");
+  assert.ok(
+    !ok(await call("doctor", "get", "/rehab")).some(
+      (row) => row.id === plan.id,
+    ),
+  );
+  assert.equal(
+    ok(await call("accountant", "get", "/invoices/" + session.invoice_id))
+      .invoice.kind,
+    "physio",
+  );
 });
 
 test("Treating doctor creates a linked prescription; patient, pharmacy, invoice and dashboard agree", async () => {
-  const prescription = ok(await call("doctor", "post", "/prescriptions", {
-    encounter_id: Number(f.encounter.id),
-    notes: "Synthetic audit prescription",
-    items: [{
-      item_id: Number(f.item.id), dosage: "Synthetic", frequency: "Synthetic", duration: "Synthetic",
-      instructions: "Synthetic workflow fixture", quantity: 1,
-    }],
-  }), 201);
+  const prescription = ok(
+    await call("doctor", "post", "/prescriptions", {
+      encounter_id: Number(f.encounter.id),
+      notes: "Synthetic audit prescription",
+      items: [
+        {
+          item_id: Number(f.item.id),
+          dosage: "Synthetic",
+          frequency: "Synthetic",
+          duration: "Synthetic",
+          instructions: "Synthetic workflow fixture",
+          quantity: 1,
+        },
+      ],
+    }),
+    201,
+  );
   const patientId = Number(prescription.patient_id);
   const actor = patientId === Number(f.patient.id) ? "patient" : "patient2";
-  assert.ok(ok(await call(actor, "get", "/patient/prescriptions")).some((row) => row.id === prescription.id));
-  assert.ok(ok(await call("pharmacy", "get", "/prescriptions")).some((row) => row.id === prescription.id));
-  const linkedLab = ok(await call("doctor", "post", "/lab-orders", {
-    patient_id: patientId, encounter_id: Number(f.encounter.id), test_ids: [Number(f.test.id)],
-  }), 201);
+  assert.ok(
+    ok(await call(actor, "get", "/patient/prescriptions")).some(
+      (row) => row.id === prescription.id,
+    ),
+  );
+  assert.ok(
+    ok(await call("pharmacy", "get", "/prescriptions")).some(
+      (row) => row.id === prescription.id,
+    ),
+  );
+  const linkedLab = ok(
+    await call("doctor", "post", "/lab-orders", {
+      patient_id: patientId,
+      encounter_id: Number(f.encounter.id),
+      test_ids: [Number(f.test.id)],
+    }),
+    201,
+  );
   assert.equal(Number(linkedLab.encounter_id), Number(f.encounter.id));
-  assert.ok(ok(await call(actor, "get", "/patient/reports")).some((row) => row.id === linkedLab.id));
-  assert.ok(ok(await call(actor, "get", "/patient/bills")).some((row) => row.id === linkedLab.invoice_id));
-  const invoice = ok(await call("owner", "get", "/invoices/" + f.booking.invoice_id));
+  assert.ok(
+    ok(await call(actor, "get", "/patient/reports")).some(
+      (row) => row.id === linkedLab.id,
+    ),
+  );
+  assert.ok(
+    ok(await call(actor, "get", "/patient/bills")).some(
+      (row) => row.id === linkedLab.invoice_id,
+    ),
+  );
+  const invoice = ok(
+    await call("owner", "get", "/invoices/" + f.booking.invoice_id),
+  );
   assert.equal(invoice.invoice.appointment_id, f.booking.id);
   assert.equal(invoice.invoice.balance_paise, 0);
-  assert.ok(ok(await call("owner", "get", "/dashboard")).revenue >= Number(invoice.invoice.total_paise));
+  assert.ok(
+    ok(await call("owner", "get", "/dashboard")).revenue >=
+      Number(invoice.invoice.total_paise),
+  );
 });
 
 for (const [index, actor] of ["patient", "patient2", "patient3"].entries()) {
-  test("Patient appointment, bill, lab order and pharmacy order " + actor, async () => {
-    const day = dayIST(new Date(Date.now() + 86400000 * 17));
-    const slot = await makeSlot(day, index * 20);
-    const appointment = await book(actor, slot);
-    ok(await pay(appointment.invoice_id, "accountant"), 201);
-    const visit = ok(await call(actor, "get", "/patient/appointments")).find((row) => row.id === appointment.id);
-    assert.equal(visit.status, "confirmed");
-    assert.ok(visit.token_number);
-    assert.equal(visit.balance_paise, 0);
-    const queue = ok(await call("receptionist", "get", "/queue?date=" + day));
-    assert.ok(queue.some((row) => row.appointment_id === appointment.id && row.number === visit.token_number));
-    const lab = ok(await call(actor, "post", "/patient/lab-orders", {
-      test_ids: [Number(f.test.id)], collection_mode: "clinic",
-    }), 201);
-    assert.ok(ok(await call(actor, "get", "/patient/reports")).some((row) => row.id === lab.id));
-    assert.ok(ok(await call(actor, "get", "/patient/bills")).some((row) => row.id === lab.invoice_id));
-    ok(await call(actor, "put", "/patient/wishlist/" + f.item.id, { saved: true }));
-    assert.ok(ok(await call(actor, "get", "/patient/wishlist")).some((row) => row.id === f.item.id));
-    ok(await call(actor, "put", "/patient/cart/" + f.item.id, { quantity: 1 }));
-    assert.ok(ok(await call(actor, "get", "/patient/cart")).some((row) => row.id === f.item.id && row.quantity === 1));
-    const order = ok(await call(actor, "post", "/patient/orders", {
-      delivery_mode: "pickup", request_key: randomUUID(),
-    }), 201);
-    assert.ok(ok(await call(actor, "get", "/patient/orders")).some((row) => row.id === order.id));
-    const accepted = ok(await call("pharmacy", "post", "/pharmacy/orders/" + order.id + "/action", {
-      action: "accept", note: "Synthetic pickup",
-    }));
-    assert.ok(ok(await call(actor, "get", "/patient/bills")).some((row) => row.id === accepted.invoice_id));
-    ok(await pay(accepted.invoice_id, "pharmacy", 2100), 201);
-  });
+  test(
+    "Patient appointment, bill, lab order and pharmacy order " + actor,
+    async () => {
+      const day = dayIST(new Date(Date.now() + 86400000 * 17));
+      const slot = await makeSlot(day, index * 20);
+      const appointment = await book(actor, slot);
+      ok(await pay(appointment.invoice_id, "accountant"), 201);
+      const visit = ok(await call(actor, "get", "/patient/appointments")).find(
+        (row) => row.id === appointment.id,
+      );
+      assert.equal(visit.status, "confirmed");
+      assert.ok(visit.token_number);
+      assert.equal(visit.balance_paise, 0);
+      const queue = ok(await call("receptionist", "get", "/queue?date=" + day));
+      assert.ok(
+        queue.some(
+          (row) =>
+            row.appointment_id === appointment.id &&
+            row.number === visit.token_number,
+        ),
+      );
+      const lab = ok(
+        await call(actor, "post", "/patient/lab-orders", {
+          test_ids: [Number(f.test.id)],
+          collection_mode: "clinic",
+        }),
+        201,
+      );
+      assert.ok(
+        ok(await call(actor, "get", "/patient/reports")).some(
+          (row) => row.id === lab.id,
+        ),
+      );
+      assert.ok(
+        ok(await call(actor, "get", "/patient/bills")).some(
+          (row) => row.id === lab.invoice_id,
+        ),
+      );
+      ok(
+        await call(actor, "put", "/patient/wishlist/" + f.item.id, {
+          saved: true,
+        }),
+      );
+      assert.ok(
+        ok(await call(actor, "get", "/patient/wishlist")).some(
+          (row) => row.id === f.item.id,
+        ),
+      );
+      ok(
+        await call(actor, "put", "/patient/cart/" + f.item.id, { quantity: 1 }),
+      );
+      assert.ok(
+        ok(await call(actor, "get", "/patient/cart")).some(
+          (row) => row.id === f.item.id && row.quantity === 1,
+        ),
+      );
+      const order = ok(
+        await call(actor, "post", "/patient/orders", {
+          delivery_mode: "pickup",
+          request_key: randomUUID(),
+        }),
+        201,
+      );
+      assert.ok(
+        ok(await call(actor, "get", "/patient/orders")).some(
+          (row) => row.id === order.id,
+        ),
+      );
+      const accepted = ok(
+        await call(
+          "pharmacy",
+          "post",
+          "/pharmacy/orders/" + order.id + "/action",
+          {
+            action: "accept",
+            note: "Synthetic pickup",
+          },
+        ),
+      );
+      assert.ok(
+        ok(await call(actor, "get", "/patient/bills")).some(
+          (row) => row.id === accepted.invoice_id,
+        ),
+      );
+      ok(await pay(accepted.invoice_id, "pharmacy", 2100), 201);
+    },
+  );
 }
 
 test("Inventory adjustment persists to the batch, ledger and public sellable count", async () => {
-  const [batch] = await query("SELECT id,quantity FROM inventory_batches WHERE item_id=$1", [f.item.id]);
-  const adjustment = { batch_id: Number(batch.id), quantity: -1, reason: "Synthetic stock correction" };
-  assert.equal((await call("inventory", "post", "/inventory/adjust", { ...adjustment, quantity: 0 })).status, 400);
-  assert.equal((await call("pharmacy", "post", "/inventory/adjust", adjustment)).status, 403);
+  const [batch] = await query(
+    "SELECT id,quantity FROM inventory_batches WHERE item_id=$1",
+    [f.item.id],
+  );
+  const adjustment = {
+    batch_id: Number(batch.id),
+    quantity: -1,
+    reason: "Synthetic stock correction",
+  };
+  assert.equal(
+    (
+      await call("inventory", "post", "/inventory/adjust", {
+        ...adjustment,
+        quantity: 0,
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (await call("pharmacy", "post", "/inventory/adjust", adjustment)).status,
+    403,
+  );
   ok(await call("inventory", "post", "/inventory/adjust", adjustment));
   const after = ok(await call("owner", "get", "/inventory"));
-  assert.equal(after.batches.find((row) => row.id === batch.id).quantity, batch.quantity - 1);
+  assert.equal(
+    after.batches.find((row) => row.id === batch.id).quantity,
+    batch.quantity - 1,
+  );
   assert.ok(after.movements.some((row) => row.reason === adjustment.reason));
-  const stock = ok(await call(null, "get", "/public/medicines")).find((row) => row.id === f.item.id);
+  const stock = ok(await call(null, "get", "/public/medicines")).find(
+    (row) => row.id === f.item.id,
+  );
   assert.equal(stock.sellable_stock, batch.quantity - 1);
 });
 
 test("Owner CSV exports contain synthetic records and remain owner-only", async () => {
-  for (const type of ["patients", "invoices", "stock", "payments", "referrals"]) {
+  for (const type of [
+    "patients",
+    "invoices",
+    "stock",
+    "payments",
+    "referrals",
+  ]) {
     const path = "/admin/export/" + type;
     const response = await call("owner", "get", path);
     assert.equal(response.status, 200);
     assert.match(response.headers["content-type"], /text\/csv/);
     assert.ok(response.headers["content-disposition"].includes(type + ".csv"));
     assert.equal((await call("accountant", "get", path)).status, 403);
-    if (type === "patients") assert.ok(response.text.includes("Synthetic Registry Patient Updated"));
+    if (type === "patients")
+      assert.ok(response.text.includes("Synthetic Registry Patient Updated"));
   }
 });
 
 test("Owner marks an alert read and the event remains visible with its persisted state", async () => {
-  const item = ok(await call("owner", "get", "/alerts")).find((row) => !row.read_at);
+  const item = ok(await call("owner", "get", "/alerts")).find(
+    (row) => !row.read_at,
+  );
   assert.ok(item);
   const path = "/alerts/" + item.id + "/read";
   assert.equal((await call("patient", "post", path, {})).status, 403);
   ok(await call("owner", "post", path, {}));
   ok(await call("owner", "post", path, {}));
-  assert.ok(ok(await call("owner", "get", "/alerts")).find((row) => row.id === item.id).read_at);
-  assert.equal((await query("SELECT count(*) AS n FROM alert_reads WHERE alert_id=$1 AND user_id=$2", [item.id, actors.owner.user.id]))[0].n, 1);
+  assert.ok(
+    ok(await call("owner", "get", "/alerts")).find((row) => row.id === item.id)
+      .read_at,
+  );
+  assert.equal(
+    (
+      await query(
+        "SELECT count(*) AS n FROM alert_reads WHERE alert_id=$1 AND user_id=$2",
+        [item.id, actors.owner.user.id],
+      )
+    )[0].n,
+    1,
+  );
 });
 
-const tinyCatalogPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXxoAAAAASUVORK5CYII=";
+const tinyCatalogPng =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXxoAAAAASUVORK5CYII=";
 
 test("Cloudinary catalog uploads retain URL-only support and require valid configuration and files", async (t) => {
-  const upload = t.mock.method(globalThis, "fetch", async () => assert.fail("Provider should not be called"));
-  t.after(() => { process.env.CLOUDINARY_URL = ""; });
+  const upload = t.mock.method(globalThis, "fetch", async () =>
+    assert.fail("Provider should not be called"),
+  );
+  t.after(() => {
+    process.env.CLOUDINARY_URL = "";
+  });
   const path = "/ops/catalog/refreshments";
-  const body = { name: "Synthetic image checks", price_paise: 1500, stock: 5, active: true };
+  const body = {
+    name: "Synthetic image checks",
+    price_paise: 1500,
+    stock: 5,
+    active: true,
+  };
 
   process.env.CLOUDINARY_URL = "";
-  assert.equal((await call("owner", "post", path, { ...body, image_data: tinyCatalogPng })).status, 503);
-  process.env.CLOUDINARY_URL = "cloudinary://unused:unused@qa-cloud?upload_prefix=https://example.test";
-  assert.equal((await call("owner", "post", path, { ...body, image_data: tinyCatalogPng })).status, 503);
+  assert.equal(
+    (await call("owner", "post", path, { ...body, image_data: tinyCatalogPng }))
+      .status,
+    503,
+  );
+  process.env.CLOUDINARY_URL =
+    "cloudinary://unused:unused@qa-cloud?upload_prefix=https://example.test";
+  assert.equal(
+    (await call("owner", "post", path, { ...body, image_data: tinyCatalogPng }))
+      .status,
+    503,
+  );
   const imageUrl = "https://example.test/legacy-image.png";
-  const existing = ok(await call("owner", "post", path, { ...body, image_url: imageUrl }));
+  const existing = ok(
+    await call("owner", "post", path, { ...body, image_url: imageUrl }),
+  );
   assert.equal(existing.image_url, imageUrl);
-  assert.equal((await call("owner", "post", path, { ...body, image_data: "data:image/png;base64,SGVsbG8=" })).status, 400);
-  assert.equal((await call("owner", "post", path, { ...body, image_data: "data:image/png;base64," + "A".repeat(4 * 1024 * 1024 + 16) })).status, 413);
-  assert.equal((await call("inventory", "post", path, { ...body, image_data: tinyCatalogPng })).status, 403);
+  assert.equal(
+    (
+      await call("owner", "post", path, {
+        ...body,
+        image_data: "data:image/png;base64,SGVsbG8=",
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (
+      await call("owner", "post", path, {
+        ...body,
+        image_data: "data:image/png;base64," + "A".repeat(4 * 1024 * 1024 + 16),
+      })
+    ).status,
+    413,
+  );
+  assert.equal(
+    (
+      await call("inventory", "post", path, {
+        ...body,
+        image_data: tinyCatalogPng,
+      })
+    ).status,
+    403,
+  );
   assert.equal(upload.mock.callCount(), 0);
 });
 
 test("Catalog images are uploaded on save and persist as optimized URLs across portals", async (t) => {
-  process.env.CLOUDINARY_URL = "cloudinary://qa-key:qa%2Bsecret@mahaveer-local-qa?upload_prefix=https://api-eu.cloudinary.com";
-  t.after(() => { process.env.CLOUDINARY_URL = ""; });
+  process.env.CLOUDINARY_URL =
+    "cloudinary://qa-key:qa%2Bsecret@mahaveer-local-qa?upload_prefix=https://api-eu.cloudinary.com";
+  t.after(() => {
+    process.env.CLOUDINARY_URL = "";
+  });
   const upload = t.mock.method(globalThis, "fetch", async (url, options) => {
-    assert.equal(url, "https://api-eu.cloudinary.com/v1_1/mahaveer-local-qa/image/upload");
+    assert.equal(
+      url,
+      "https://api-eu.cloudinary.com/v1_1/mahaveer-local-qa/image/upload",
+    );
     assert.equal(options.method, "POST");
     assert.equal(options.redirect, "error");
-    assert.equal(options.headers.authorization, "Basic " + Buffer.from("qa-key:qa+secret").toString("base64"));
+    assert.equal(
+      options.headers.authorization,
+      "Basic " + Buffer.from("qa-key:qa+secret").toString("base64"),
+    );
     assert.equal(options.body.get("overwrite"), "false");
     assert.equal(options.body.get("allowed_formats"), "png");
     assert.equal(options.body.get("file").type, "image/png");
-    assert.equal(Buffer.from(await options.body.get("file").arrayBuffer()).toString("base64"), tinyCatalogPng.split(",")[1]);
-    return Response.json({ public_id: options.body.get("public_id"), format: "png", version: 1723456789 });
+    assert.equal(
+      Buffer.from(await options.body.get("file").arrayBuffer()).toString(
+        "base64",
+      ),
+      tinyCatalogPng.split(",")[1],
+    );
+    return Response.json({
+      public_id: options.body.get("public_id"),
+      format: "png",
+      version: 1723456789,
+    });
   });
   const definitions = [
-    ["/ops/catalog/refreshments", "refreshments", { name: "Sample image item", stock: 5, price_paise: 1200, active: true }, 200],
-    ["/admin/catalog/doctors", "doctors", { name: "Sample image clinician", qualification: "Example", specialization: "Example", experience_years: 1, consultation_fee_paise: 3500 }, 201],
-    ["/admin/catalog/tests", "tests", { name: "Sample image test", code: "LOCAL-IMG-1", category: "Example", sample_type: "Sample", turnaround_hours: 1, price_paise: 1100 }, 201],
-    ["/admin/catalog/items", "items", { name: "Sample image medicine", sku: "LOCAL-IMG-1", kind: "medicine", unit: "pack", prescription_required: false, selling_price_paise: 900, tax_bps: 0, reorder_level: 1 }, 201],
+    [
+      "/ops/catalog/refreshments",
+      "refreshments",
+      { name: "Sample image item", stock: 5, price_paise: 1200, active: true },
+      200,
+    ],
+    [
+      "/admin/catalog/doctors",
+      "doctors",
+      {
+        name: "Sample image clinician",
+        qualification: "Example",
+        specialization: "Example",
+        experience_years: 1,
+        consultation_fee_paise: 3500,
+      },
+      201,
+    ],
+    [
+      "/admin/catalog/tests",
+      "tests",
+      {
+        name: "Sample image test",
+        code: "LOCAL-IMG-1",
+        category: "Example",
+        sample_type: "Sample",
+        turnaround_hours: 1,
+        price_paise: 1100,
+      },
+      201,
+    ],
+    [
+      "/admin/catalog/items",
+      "items",
+      {
+        name: "Sample image medicine",
+        sku: "LOCAL-IMG-1",
+        kind: "medicine",
+        unit: "pack",
+        prescription_required: false,
+        selling_price_paise: 900,
+        tax_bps: 0,
+        reorder_level: 1,
+      },
+      201,
+    ],
   ];
 
   for (const [path, type, data, status] of definitions) {
-    const record = ok(await call("owner", "post", path, { ...data, image_data: tinyCatalogPng }), status);
+    const record = ok(
+      await call("owner", "post", path, {
+        ...data,
+        image_data: tinyCatalogPng,
+      }),
+      status,
+    );
     const url = new URL(record.image_url);
     assert.equal(url.hostname, "res.cloudinary.com");
     assert.ok(url.pathname.includes("/mahaveer-local-qa/image/upload/"));
@@ -1550,122 +2199,227 @@ test("Catalog images are uploaded on save and persist as optimized URLs across p
     assert.match(url.pathname, /q_auto/);
 
     let records;
-    if (type === "refreshments") records = ok(await call("receptionist", "get", "/refreshments"));
-    else if (type === "items") records = ok(await call(null, "get", "/public/medicines"));
+    if (type === "refreshments")
+      records = ok(await call("receptionist", "get", "/refreshments"));
+    else if (type === "items")
+      records = ok(await call(null, "get", "/public/medicines"));
     else records = ok(await call(null, "get", "/public/catalog"))[type];
-    assert.equal(records.find((row) => row.id === record.id).image_url, record.image_url);
+    assert.equal(
+      records.find((row) => row.id === record.id).image_url,
+      record.image_url,
+    );
   }
   assert.equal(upload.mock.callCount(), 4);
   const [path, , data] = definitions[0];
-  const stored = ok(await call("receptionist", "get", "/refreshments")).find((row) => row.name === data.name);
-  upload.mock.mockImplementation(async () => Response.json({ error: { message: "private provider error" } }, { status: 401 }));
-  const authorizationFailure = await call("owner", "put", path + "/" + stored.id, { ...data, stock: 9, image_data: tinyCatalogPng });
+  const stored = ok(await call("receptionist", "get", "/refreshments")).find(
+    (row) => row.name === data.name,
+  );
+  upload.mock.mockImplementation(async () =>
+    Response.json(
+      { error: { message: "private provider error" } },
+      { status: 401 },
+    ),
+  );
+  const authorizationFailure = await call(
+    "owner",
+    "put",
+    path + "/" + stored.id,
+    { ...data, stock: 9, image_data: tinyCatalogPng },
+  );
   assert.equal(authorizationFailure.status, 502);
   assert.match(authorizationFailure.body.error, /CLOUDINARY_URL/);
   assert.doesNotMatch(authorizationFailure.body.error, /private provider/);
-  upload.mock.mockImplementation(async () => { throw new Error("provider internal error"); });
-  const failure = await call("owner", "put", path + "/" + stored.id, { ...data, stock: 9, image_data: tinyCatalogPng });
+  upload.mock.mockImplementation(async () => {
+    throw new Error("provider internal error");
+  });
+  const failure = await call("owner", "put", path + "/" + stored.id, {
+    ...data,
+    stock: 9,
+    image_data: tinyCatalogPng,
+  });
   assert.equal(failure.status, 502);
   assert.doesNotMatch(failure.body.error, /provider internal/);
-  const after = ok(await call("receptionist", "get", "/refreshments")).find((row) => row.id === stored.id);
+  const after = ok(await call("receptionist", "get", "/refreshments")).find(
+    (row) => row.id === stored.id,
+  );
   assert.equal(after.image_url, stored.image_url);
   assert.equal(after.stock, stored.stock);
 });
 
 test("A Cloudinary upload reuses a successful existing JPEG without another asset version", async (t) => {
-  process.env.CLOUDINARY_URL = "cloudinary://qa-key:qa-secret@mahaveer-local-qa";
-  t.after(() => { process.env.CLOUDINARY_URL = ""; });
-  const jpeg = await readFile(new URL("./fixtures/catalog-photo.jpg", import.meta.url));
-  const upload = t.mock.method(globalThis, "fetch", async (url, options) => {
-    assert.equal(url, "https://api.cloudinary.com/v1_1/mahaveer-local-qa/image/upload");
-    assert.equal(options.body.get("file").type, "image/jpeg");
-    assert.deepEqual(Buffer.from(await options.body.get("file").arrayBuffer()), jpeg);
-    assert.equal(options.body.get("allowed_formats"), "jpg");
-    return Response.json({ public_id: options.body.get("public_id"), format: "jpeg", existing: true });
+  process.env.CLOUDINARY_URL =
+    "cloudinary://qa-key:qa-secret@mahaveer-local-qa";
+  t.after(() => {
+    process.env.CLOUDINARY_URL = "";
   });
-  const product = ok(await call("owner", "post", "/ops/catalog/refreshments", {
-    name: "Synthetic existing JPEG", price_paise: 2000, stock: 200, active: true,
-    image_data: "data:image/jpeg;base64," + jpeg.toString("base64"),
-  }));
-  assert.match(product.image_url, /f_auto.*q_auto.*\/mahaveer\/catalog\/refreshments\/[^/]+\.jpg$/);
+  const jpeg = await readFile(
+    new URL("./fixtures/catalog-photo.jpg", import.meta.url),
+  );
+  const upload = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(
+      url,
+      "https://api.cloudinary.com/v1_1/mahaveer-local-qa/image/upload",
+    );
+    assert.equal(options.body.get("file").type, "image/jpeg");
+    assert.deepEqual(
+      Buffer.from(await options.body.get("file").arrayBuffer()),
+      jpeg,
+    );
+    assert.equal(options.body.get("allowed_formats"), "jpg");
+    return Response.json({
+      public_id: options.body.get("public_id"),
+      format: "jpeg",
+      existing: true,
+    });
+  });
+  const product = ok(
+    await call("owner", "post", "/ops/catalog/refreshments", {
+      name: "Synthetic existing JPEG",
+      price_paise: 2000,
+      stock: 200,
+      active: true,
+      image_data: "data:image/jpeg;base64," + jpeg.toString("base64"),
+    }),
+  );
+  assert.match(
+    product.image_url,
+    /f_auto.*q_auto.*\/mahaveer\/catalog\/refreshments\/[^/]+\.jpg$/,
+  );
   assert.equal(upload.mock.callCount(), 1);
 });
 
 test("Cloudinary 401 retries with the signed upload and saves one doctor photo", async (t) => {
-  process.env.CLOUDINARY_URL = "cloudinary://synthetic-key:synthetic-secret@mahaveer-local-qa";
+  process.env.CLOUDINARY_URL =
+    "cloudinary://synthetic-key:synthetic-secret@mahaveer-local-qa";
   process.env.CLOUDINARY_ASSET_FOLDER = "mahaveer-catalog";
   t.after(() => {
     process.env.CLOUDINARY_URL = "";
     process.env.CLOUDINARY_ASSET_FOLDER = "";
   });
-  const jpeg = await readFile(new URL("./fixtures/catalog-photo.jpg", import.meta.url));
+  const jpeg = await readFile(
+    new URL("./fixtures/catalog-photo.jpg", import.meta.url),
+  );
   let firstPublicId;
   const upload = t.mock.method(globalThis, "fetch", async (url, options) => {
-    assert.equal(url, "https://api.cloudinary.com/v1_1/mahaveer-local-qa/image/upload");
+    assert.equal(
+      url,
+      "https://api.cloudinary.com/v1_1/mahaveer-local-qa/image/upload",
+    );
     const form = options.body;
     assert.deepEqual(Buffer.from(await form.get("file").arrayBuffer()), jpeg);
     assert.equal(form.get("overwrite"), "false");
     assert.equal(form.get("asset_folder"), "mahaveer-catalog");
     if (options.headers?.authorization) {
       firstPublicId = form.get("public_id");
-      return new Response(null, { status: 401, headers: { "x-cld-error": "Authorization required" } });
+      return new Response(null, {
+        status: 401,
+        headers: { "x-cld-error": "Authorization required" },
+      });
     }
     assert.equal(form.get("public_id"), firstPublicId);
     assert.equal(form.get("api_key"), "synthetic-key");
     const timestamp = Number(form.get("timestamp"));
     assert.ok(timestamp > 0 && Math.abs(Date.now() / 1000 - timestamp) < 5);
     const material = `allowed_formats=jpg&asset_folder=mahaveer-catalog&overwrite=false&public_id=${firstPublicId}&timestamp=${timestamp}synthetic-secret`;
-    assert.equal(form.get("signature"), createHash("sha1").update(material).digest("hex"));
-    return Response.json({ public_id: firstPublicId, format: "jpg", version: 1723456789 });
+    assert.equal(
+      form.get("signature"),
+      createHash("sha1").update(material).digest("hex"),
+    );
+    return Response.json({
+      public_id: firstPublicId,
+      format: "jpg",
+      version: 1723456789,
+    });
   });
   const name = "Synthetic signed-retry clinician";
-  const saved = ok(await call("owner", "post", "/admin/catalog/doctors", {
-    name, specialization: "Example", qualification: "Example",
-    consultation_fee_paise: 2500, experience_years: 1,
-    image_data: "data:image/jpeg;base64," + jpeg.toString("base64"),
-  }), 201);
+  const saved = ok(
+    await call("owner", "post", "/admin/catalog/doctors", {
+      name,
+      specialization: "Example",
+      qualification: "Example",
+      consultation_fee_paise: 2500,
+      experience_years: 1,
+      image_data: "data:image/jpeg;base64," + jpeg.toString("base64"),
+    }),
+    201,
+  );
   assert.equal(upload.mock.callCount(), 2);
   assert.ok(saved.image_url.includes(firstPublicId));
-  const matches = (await query("SELECT image_url FROM doctors WHERE name=$1", [name]));
+  const matches = await query("SELECT image_url FROM doctors WHERE name=$1", [
+    name,
+  ]);
   assert.deepEqual(matches, [{ image_url: saved.image_url }]);
 });
 
 test("Cloudinary missing Create permission identifies the asset folder and does not save a doctor", async (t) => {
-  process.env.CLOUDINARY_URL = "cloudinary://synthetic-key9876:synthetic-secret@mahaveer-local-qa";
+  process.env.CLOUDINARY_URL =
+    "cloudinary://synthetic-key9876:synthetic-secret@mahaveer-local-qa";
   process.env.CLOUDINARY_ASSET_FOLDER = "mahaveer-catalog";
   t.after(() => {
     process.env.CLOUDINARY_URL = "";
     process.env.CLOUDINARY_ASSET_FOLDER = "";
   });
   const log = t.mock.method(console, "warn", () => {});
-  const upload = t.mock.method(globalThis, "fetch", async () => Response.json({
-    error: { message: '[environment: synthetic] Request forbidden due to missing permissions (actions=["create"])' },
-  }, { status: 403 }));
+  const upload = t.mock.method(globalThis, "fetch", async () =>
+    Response.json(
+      {
+        error: {
+          message:
+            '[environment: synthetic] Request forbidden due to missing permissions (actions=["create"])',
+        },
+      },
+      { status: 403 },
+    ),
+  );
   const name = "Synthetic denied clinician";
   const failure = await call("owner", "post", "/admin/catalog/doctors", {
-    name, specialization: "Example", qualification: "Example",
-    consultation_fee_paise: 2500, experience_years: 1, image_data: tinyCatalogPng,
+    name,
+    specialization: "Example",
+    qualification: "Example",
+    consultation_fee_paise: 2500,
+    experience_years: 1,
+    image_data: tinyCatalogPng,
   });
   assert.equal(failure.status, 502);
-  assert.match(failure.body.error, /lacks Create permission in mahaveer-catalog/);
+  assert.match(
+    failure.body.error,
+    /lacks Create permission in mahaveer-catalog/,
+  );
   assert.equal(upload.mock.callCount(), 1);
   const [, details] = log.mock.calls.at(-1).arguments;
   assert.equal(details.reason, "missing_upload_permission");
   assert.equal(details.assetFolder, "mahaveer-catalog");
-  assert.deepEqual(await query("SELECT id FROM doctors WHERE name=$1", [name]), []);
+  assert.deepEqual(
+    await query("SELECT id FROM doctors WHERE name=$1", [name]),
+    [],
+  );
 });
 
 test("A definitive Cloudinary credential rejection logs only a reason, region and key ending", async (t) => {
-  process.env.CLOUDINARY_URL = "cloudinary://synthetic-key9876:synthetic-secret@mahaveer-local-qa";
-  t.after(() => { process.env.CLOUDINARY_URL = ""; });
+  process.env.CLOUDINARY_URL =
+    "cloudinary://synthetic-key9876:synthetic-secret@mahaveer-local-qa";
+  t.after(() => {
+    process.env.CLOUDINARY_URL = "";
+  });
   const log = t.mock.method(console, "warn", () => {});
-  const upload = t.mock.method(globalThis, "fetch", async () => new Response(null, {
-    status: 401,
-    headers: { "x-cld-error": "Unknown API key synthetic-key9876, synthetic-secret" },
-  }));
+  const upload = t.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response(null, {
+        status: 401,
+        headers: {
+          "x-cld-error": "Unknown API key synthetic-key9876, synthetic-secret",
+        },
+      }),
+  );
   const name = "Synthetic rejected image";
   const response = await call("owner", "post", "/ops/catalog/refreshments", {
-    name, stock: 5, price_paise: 1200, active: true, image_data: tinyCatalogPng,
+    name,
+    stock: 5,
+    price_paise: 1200,
+    active: true,
+    image_data: tinyCatalogPng,
   });
   assert.equal(upload.mock.callCount(), 1);
   assert.equal(response.status, 502);
@@ -1675,44 +2429,475 @@ test("A definitive Cloudinary credential rejection logs only a reason, region an
   assert.equal(details.reason, "unknown_api_key");
   assert.equal(details.apiHost, "api.cloudinary.com");
   assert.equal(details.keyEnding, "9876");
-  assert.doesNotMatch(JSON.stringify(details), /synthetic-key|synthetic-secret/);
-  assert.equal((await query("SELECT count(*) AS n FROM refreshments WHERE name=$1", [name]))[0].n, 0);
+  assert.doesNotMatch(
+    JSON.stringify(details),
+    /synthetic-key|synthetic-secret/,
+  );
+  assert.equal(
+    (
+      await query("SELECT count(*) AS n FROM refreshments WHERE name=$1", [
+        name,
+      ])
+    )[0].n,
+    0,
+  );
 });
 
 test("Owner can update a staff member's page access while the current session is active", async () => {
   const uid = actors.receptionist.user.id;
-  const access = { patients: "write", appointments: "read", requests: "hidden" };
+  const access = {
+    patients: "write",
+    appointments: "read",
+    requests: "hidden",
+  };
   try {
-    assert.equal((await call("owner", "patch", "/admin/users/" + uid, { page_access: { reports: "read" } })).status, 400);
-    assert.equal((await call("receptionist", "patch", "/admin/users/" + uid, { page_access: access })).status, 403);
-    ok(await call("owner", "patch", "/admin/users/" + uid, { page_access: access }));
-    assert.deepEqual(ok(await call("receptionist", "get", "/auth/me")).user.page_access, access);
-    assert.deepEqual((await query("SELECT page_access FROM users WHERE id=$1", [uid]))[0].page_access, access);
+    assert.equal(
+      (
+        await call("owner", "patch", "/admin/users/" + uid, {
+          page_access: { reports: "read" },
+        })
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await call("receptionist", "patch", "/admin/users/" + uid, {
+          page_access: access,
+        })
+      ).status,
+      403,
+    );
+    ok(
+      await call("owner", "patch", "/admin/users/" + uid, {
+        page_access: access,
+      }),
+    );
+    assert.deepEqual(
+      ok(await call("receptionist", "get", "/auth/me")).user.page_access,
+      access,
+    );
+    assert.deepEqual(
+      (await query("SELECT page_access FROM users WHERE id=$1", [uid]))[0]
+        .page_access,
+      access,
+    );
     assert.equal((await call("receptionist", "get", "/requests")).status, 403);
     assert.equal((await call("receptionist", "get", "/patients")).status, 403);
-    assert.equal((await call("receptionist", "get", "/appointments")).status, 200);
-    assert.equal((await call("receptionist", "post", "/appointments", {})).status, 403);
-    const record = ok(await call("receptionist", "post", "/patients", {
-      name: "Synthetic Write Only", phone: "910000000089", date_of_birth: "1990-02-15",
-      gender: "unspecified", consent: true,
-    }), 201);
-    assert.equal((await call("receptionist", "get", "/patients/" + record.id)).status, 403);
-    assert.equal(ok(await call("owner", "get", "/patients?q=" + record.patient_no)).rows[0].id, record.id);
-    ok(await call("owner", "patch", "/admin/users/" + uid, { page_access: { patients: "read_write" } }));
-    assert.equal((await call("receptionist", "get", "/patients?q=" + record.patient_no)).status, 200);
+    assert.equal(
+      (await call("receptionist", "get", "/appointments")).status,
+      200,
+    );
+    assert.equal(
+      (await call("receptionist", "post", "/appointments", {})).status,
+      403,
+    );
+    const record = ok(
+      await call("receptionist", "post", "/patients", {
+        name: "Synthetic Write Only",
+        phone: "910000000089",
+        date_of_birth: "1990-02-15",
+        gender: "unspecified",
+        consent: true,
+      }),
+      201,
+    );
+    assert.equal(
+      (await call("receptionist", "get", "/patients/" + record.id)).status,
+      403,
+    );
+    assert.equal(
+      ok(await call("owner", "get", "/patients?q=" + record.patient_no)).rows[0]
+        .id,
+      record.id,
+    );
+    ok(
+      await call("owner", "patch", "/admin/users/" + uid, {
+        page_access: { patients: "read_write" },
+      }),
+    );
+    assert.equal(
+      (await call("receptionist", "get", "/patients?q=" + record.patient_no))
+        .status,
+      200,
+    );
   } finally {
-    ok(await call("owner", "patch", "/admin/users/" + uid, { page_access: {} }));
+    ok(
+      await call("owner", "patch", "/admin/users/" + uid, { page_access: {} }),
+    );
   }
 });
 
 test("Refreshments, new laboratory tests and new medicines require a photo", async () => {
-  const product = { name: "Synthetic snack", price_paise: 1500, stock: 5, active: true };
-  assert.equal((await call("owner", "post", "/ops/catalog/refreshments", product)).status, 400);
-  const test = { name: "Photo-required test", code: "QA-PHOTO-TEST", category: "Sample", sample_type: "Sample", turnaround_hours: 1, price_paise: 1000 };
-  assert.equal((await call("owner", "post", "/admin/catalog/tests", test)).status, 400);
-  const item = { name: "Photo-required medicine", sku: "QA-PHOTO-MED", kind: "medicine", unit: "pack", prescription_required: false, selling_price_paise: 900, tax_bps: 0, reorder_level: 1 };
-  assert.equal((await call("owner", "post", "/admin/catalog/items", item)).status, 400);
-  const created = ok(await call("owner", "post", "/ops/catalog/refreshments", { ...product, image_url: catalogPhoto }));
-  assert.equal(ok(await call("owner", "put", "/ops/catalog/refreshments/" + created.id, product)).image_url, catalogPhoto);
-  assert.equal((await call("owner", "put", "/ops/catalog/refreshments/" + created.id, { ...product, image_url: "" })).status, 400);
+  const product = {
+    name: "Synthetic snack",
+    price_paise: 1500,
+    stock: 5,
+    active: true,
+  };
+  assert.equal(
+    (await call("owner", "post", "/ops/catalog/refreshments", product)).status,
+    400,
+  );
+  const test = {
+    name: "Photo-required test",
+    code: "QA-PHOTO-TEST",
+    category: "Sample",
+    sample_type: "Sample",
+    turnaround_hours: 1,
+    price_paise: 1000,
+  };
+  assert.equal(
+    (await call("owner", "post", "/admin/catalog/tests", test)).status,
+    400,
+  );
+  const item = {
+    name: "Photo-required medicine",
+    sku: "QA-PHOTO-MED",
+    kind: "medicine",
+    unit: "pack",
+    prescription_required: false,
+    selling_price_paise: 900,
+    tax_bps: 0,
+    reorder_level: 1,
+  };
+  assert.equal(
+    (await call("owner", "post", "/admin/catalog/items", item)).status,
+    400,
+  );
+  const created = ok(
+    await call("owner", "post", "/ops/catalog/refreshments", {
+      ...product,
+      image_url: catalogPhoto,
+    }),
+  );
+  assert.equal(
+    ok(
+      await call(
+        "owner",
+        "put",
+        "/ops/catalog/refreshments/" + created.id,
+        product,
+      ),
+    ).image_url,
+    catalogPhoto,
+  );
+  assert.equal(
+    (
+      await call("owner", "put", "/ops/catalog/refreshments/" + created.id, {
+        ...product,
+        image_url: "",
+      })
+    ).status,
+    400,
+  );
+});
+
+// Commerce release. These run against the same in-memory database, with external providers disabled.
+test("Purchase permissions, discounted GST totals, free packs, duplicate invoice and rollback", async () => {
+  const dealer = {
+    name: "Ridge Supplies",
+    owner_name: "Sample owner",
+    credit_days: 20,
+    gstin: "DEMO-GST",
+    address: "Local QA address",
+  };
+  assert.equal(
+    (await call("receptionist", "post", "/purchases/catalog/suppliers", dealer))
+      .status,
+    403,
+  );
+  const created = ok(
+    await call("pharmacy", "post", "/purchases/catalog/suppliers", dealer),
+    201,
+  );
+  assert.equal(created.owner_name, dealer.owner_name);
+  const l = {
+    sku: "COM-101",
+    name: "Demo product",
+    barcode: "001900",
+    hsn_code: "DEMO",
+    pack: "box",
+    manufacturer: "Demo manufacturer",
+    batch_no: "Z-1",
+    expires_on: f.nextDay,
+    quantity: 10,
+    free_quantity: 2,
+    cost_price_paise: 6000,
+    selling_price_paise: 10000,
+    discount_bps: 1000,
+    gst_bps: 500,
+    mrp_paise: 12000,
+    image_url: catalogPhoto,
+    prescription_required: false,
+  };
+  const request = {
+    supplier_id: created.id,
+    bill_number: "RP-001",
+    document_id: f.document.id,
+    bill_date: today(),
+    due_date: f.nextDay,
+    lines: [l],
+    expected_total_paise: 56700,
+  };
+  const save = (b) => call("pharmacy", "post", "/purchases", b);
+  assert.equal(
+    (await save({ ...request, expected_total_paise: 12 })).status,
+    409,
+  );
+  assert.equal(
+    (
+      await save({
+        ...request,
+        lines: [l, { ...l, sku: "COM-102", barcode: "001901", mrp_paise: 30 }],
+        expected_total_paise: 113400,
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (await query("SELECT * FROM inventory_items WHERE sku LIKE 'COM-%'"))
+      .length,
+    0,
+  );
+  const bill = ok(await save(request), 201);
+  assert.equal((await save({ ...request, bill_number: "rp-001" })).status, 409);
+  const [prod] = await query(
+    "SELECT * FROM inventory_summary WHERE sku='COM-101'",
+  );
+  assert.equal(prod.sellable_stock, 12);
+  assert.equal(prod.next_tax, 500);
+  assert.equal(prod.barcode, "001900");
+  const payment = {
+    amount_paise: 26700,
+    method: "bank",
+    reference: "TEST-RP-1",
+    idempotency_key: randomUUID(),
+  };
+  for (let i = 0; i < 2; i++)
+    ok(
+      await call(
+        "pharmacy",
+        "post",
+        "/purchases/" + bill.id + "/payments",
+        payment,
+      ),
+      201,
+    );
+  const [history] = ok(
+    await call("pharmacy", "get", "/purchases?dealer=" + created.id),
+  );
+  assert.equal(history.balance_paise, 30000);
+  assert.equal(history.lines[0].gst_paise, 2700);
+  assert.equal(history.lines[0].discount_paise, 6000);
+  assert.equal(history.payments.length, 1);
+  f.receipt = { prod, created, l, request };
+});
+test("Same batch from two dealers keeps separate stock lots, rates, HSN and sale history", async () => {
+  const { prod, created, l, request } = f.receipt;
+  ok(
+    await call("inventory", "post", "/purchases", {
+      ...request,
+      supplier_id: f.supplier.id,
+      lines: [{ ...l, item_id: prod.id, selling_price_paise: 11000 }],
+    }),
+    201,
+  );
+  const saleData = {
+    patient_id: f.patient.id,
+    request_key: randomUUID(),
+    items: [{ item_id: prod.id, quantity: 13 }],
+  };
+  const sale = ok(
+    await call("pharmacy", "post", "/pharmacy/sales", saleData),
+    201,
+  );
+  assert.equal(
+    (await call("pharmacy", "post", "/pharmacy/sales", saleData)).status,
+    409,
+  );
+  assert.equal(sale.total_paise, 137550);
+  ok(await pay(sale.id, "pharmacy", sale.total_paise), 201);
+  const sales = ok(await call("pharmacy", "get", "/commerce/sales/pharmacy"));
+  const row = sales.find((r) => r.id === sale.id);
+  assert.equal(row.patient_name, f.patient.name);
+  assert.equal(row.lines[0].dealer, created.name);
+  assert.equal(row.lines[1].dealer, f.supplier.name);
+  assert.equal(row.lines[0].hsn_code, l.hsn_code);
+  assert.equal(row.balance_paise, 0);
+  const pub = ok(await call(null, "get", "/public/medicines")).find(
+    (m) => m.id === prod.id,
+  );
+  assert.equal(pub.selling_price_paise, 11000);
+  assert.equal(pub.sellable_stock, 11);
+  assert.equal(pub.cost_price_paise, undefined);
+  assert.equal(
+    (await call("lab", "get", "/commerce/sales/pharmacy")).status,
+    403,
+  );
+  assert.equal(
+    (await call("patient", "get", "/commerce/sales/pharmacy")).status,
+    403,
+  );
+});
+test("Prescription-only submission keeps the cart separate, requires verification and supports a staff fill", async () => {
+  const { prod } = f.receipt;
+  const path = "/patient/cart/" + prod.id;
+  ok(await call("patient", "put", path, { quantity: 1 }));
+  const doc = ok(
+    await call("patient", "post", "/documents", {
+      purpose: "prescription",
+      filename: "demo.pdf",
+      data: Buffer.from("%PDF-1.4\nTest").toString("base64"),
+    }),
+    201,
+  );
+  const payload = {
+    prescription_only: true,
+    prescription_document_id: doc.id,
+    delivery_mode: "pickup",
+    request_key: randomUUID(),
+  };
+  assert.equal(
+    (await call("patient2", "post", "/patient/orders", payload)).status,
+    403,
+  );
+  const order = ok(
+    await call("patient", "post", "/patient/orders", payload),
+    201,
+  );
+  assert.equal(
+    ok(await call("patient", "get", "/patient/cart")).find(
+      (i) => i.id === prod.id,
+    ).quantity,
+    1,
+  );
+  const action = {
+    note: "Local test verification",
+    action: "accept",
+    fill: [{ item_id: prod.id, quantity: 1 }],
+  };
+  const accept = (b) =>
+    call("pharmacy", "post", "/pharmacy/orders/" + order.id + "/action", b);
+  assert.equal((await accept(action)).status, 400);
+  const accepted = ok(await accept({ ...action, prescription_verified: true }));
+  assert.equal(accepted.status, "accepted");
+  const entry = ok(await call("patient", "get", "/patient/orders")).find(
+    (x) => x.id === order.id,
+  );
+  assert.equal(entry.events[0].status, "accepted");
+  assert.equal(entry.events[0].by, undefined);
+  assert.equal(
+    (await accept({ ...action, prescription_verified: true })).status,
+    409,
+  );
+});
+test("Packages charge once, reject duplicate components, and create reviewable result rows", async () => {
+  const base = {
+    category: "Testing",
+    sample_type: "Synthetic",
+    price_paise: 10001,
+    turnaround_hours: 4,
+    image_url: catalogPhoto,
+    home_collection: true,
+  };
+  const create = (b) =>
+    call("owner", "post", "/admin/catalog/tests", { ...base, ...b });
+  const one = ok(await create({ name: "Component one", code: "CPT1" }), 201),
+    two = ok(await create({ name: "Component two", code: "CPT2" }), 201);
+  const pkg = ok(
+    await create({
+      name: "Example checkup",
+      code: "CPKG",
+      component_ids: [one.id, two.id],
+      list_price_paise: 18000,
+      audience: "Adults",
+    }),
+    201,
+  );
+  const book = (ids) =>
+    call("patient", "post", "/patient/lab-orders", {
+      test_ids: ids,
+      collection_mode: "clinic",
+    });
+  assert.equal((await book([pkg.id, one.id])).status, 400);
+  const order = ok(await book([pkg.id]), 201);
+  const parts = await query("SELECT * FROM lab_order_items WHERE order_id=$1", [
+    order.id,
+  ]);
+  assert.equal(parts.length, 2);
+  assert.equal(parts[0].price_paise + parts[1].price_paise, 10001);
+  assert.equal(parts[0].package_name, pkg.name);
+  const bill = ok(await call("lab", "get", "/invoices/" + order.invoice_id));
+  assert.equal(bill.items.length, 1);
+  assert.equal(bill.invoice.total_paise, 10001);
+  assert.ok(
+    ok(await call("lab_manager", "get", "/commerce/sales/lab")).some(
+      (i) => i.id === order.invoice_id,
+    ),
+  );
+});
+test("Refreshment receipts require owner access and cannot duplicate stock on retry", async () => {
+  const product = ok(
+    await call("owner", "post", "/ops/catalog/refreshments", {
+      name: "Sample drink",
+      barcode: "R-101",
+      category: "Water",
+      price_paise: 2000,
+      stock: 3,
+      active: true,
+      image_url: catalogPhoto,
+    }),
+  );
+  const receipt = {
+    refreshment_id: product.id,
+    received: 7,
+    cost_paise: 1300,
+    reference: "D-101",
+    request_key: randomUUID(),
+  };
+  const create = (role) =>
+    call(role, "post", "/refreshments/receipts", receipt);
+  assert.equal((await create("receptionist")).status, 403);
+  ok(await create("owner"), 201);
+  assert.equal((await create("owner")).status, 409);
+  assert.equal(
+    (await query("SELECT stock FROM refreshments WHERE id=$1", [product.id]))[0]
+      .stock,
+    10,
+  );
+  assert.equal(
+    ok(await call("owner", "get", "/refreshments/receipts"))[0].received,
+    7,
+  );
+});
+
+test("Pharmacy print data retains the original seller and batch after a settings edit", async () => {
+  const original = ok(await call("owner", "get", "/admin/settings"));
+  const patch = async (name) =>
+    ok(
+      await call("owner", "patch", "/admin/settings", {
+        ...original,
+        pharmacy_name: name,
+        pharmacy_gstin: "LOCAL-DEMO",
+        pharmacy_licence: "EXAMPLE",
+      }),
+    );
+  await patch("Local seller A");
+  const sale = ok(
+    await call("pharmacy", "post", "/pharmacy/sales", {
+      patient_id: f.patient.id,
+      items: [{ item_id: f.receipt.prod.id, quantity: 1 }],
+    }),
+    201,
+  );
+  await patch("Local seller B");
+  const bill = ok(await call("patient", "get", "/patient/bills/" + sale.id));
+  assert.equal(bill.invoice.seller.name, "Local seller A");
+  assert.equal(bill.items[0].expires_on, f.nextDay);
+  assert.equal(bill.items[0].hsn_code, "DEMO");
+  assert.equal(
+    ok(await call("pharmacy", "get", "/invoices/" + sale.id)).invoice.seller
+      .name,
+    "Local seller A",
+  );
 });

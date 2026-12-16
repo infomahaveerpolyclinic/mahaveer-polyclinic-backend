@@ -1,3 +1,5 @@
+Historical notes for schema 007. The current release needs schema 008. See START_HERE.txt.
+
 # Staff POS backend update — 2026-12-07
 
 ## Compatible with Mahaveer_Staff_Portal_POS_UI_Updated.zip
