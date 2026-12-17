@@ -1,3 +1,4 @@
+import { labInventory, writeLabTest, labPrivateSql, labPartsReadySql } from "./lab-inventory.js";
 import { commerce } from "./commerce.js";
 import {
   staffPageAccess,
@@ -271,7 +272,9 @@ R.get(
       [qaFixturePattern],
     );
     const tests = await query(
-      "SELECT id,name,code,category,sample_type,turnaround_hours,preparation,price_paise,image_url,home_collection,component_ids,audience,list_price_paise FROM lab_tests t WHERE active=true AND code !~* $1 AND name !~* $1 AND NOT EXISTS (SELECT 1 FROM lab_tests x WHERE x.id=ANY(t.component_ids) AND (NOT x.active OR cardinality(x.component_ids)>0 OR (t.home_collection AND NOT x.home_collection) OR (x.code ~* $1 OR x.name ~* $1))) ORDER BY name",
+      `SELECT id,name,code,category,sample_type,turnaround_hours,preparation,price_paise,
+         image_url,home_collection,component_ids,audience,list_price_paise
+       FROM lab_tests t WHERE t.active AND NOT ${labPrivateSql} AND ${labPartsReadySql} ORDER BY t.name,t.id`,
       [qaFixturePattern],
     );
     const refreshments = await query(
@@ -1850,33 +1853,6 @@ const catalogs = {
       active: z.boolean().default(true),
     }),
   },
-  tests: {
-    table: "lab_tests",
-    schema: z.object({
-      code: text,
-      component_ids: z.array(id).max(40).optional(),
-      audience: z.string().trim().max(100).optional(),
-      list_price_paise: money.optional(),
-      name: text,
-      category: text,
-      sample_type: text,
-      turnaround_hours: z.coerce.number().int().min(1).max(1000),
-      preparation: note,
-      price_paise: money,
-      reference_note: note,
-      image_url: z
-        .union([
-          z.literal(""),
-          z
-            .string()
-            .url()
-            .refine((v) => v.startsWith("https://")),
-        ])
-        .default(""),
-      home_collection: z.boolean().default(false),
-      active: z.boolean().default(true),
-    }),
-  },
   items: {
     table: "inventory_items",
     schema: z.object({
@@ -1945,7 +1921,11 @@ const catalogs = {
     }),
   },
 };
+R.use("/lab-inventory", labInventory);
 async function catalogWrite(req, res) {
+  // The owner catalogue shares the same validation and history safeguards as Laboratory.
+  if (req.params.type === "tests") return writeLabTest(req, res);
+
   const def = catalogs[req.params.type];
   if (!def) fail(404, "Catalog not found.");
   const v = parse(def.schema, req);
@@ -1957,37 +1937,6 @@ async function catalogWrite(req, res) {
     );
     if (!u || !["doctor", "physio"].includes(u.role))
       fail(400, "Link an active doctor or physiotherapist user.");
-  }
-  if (req.params.type === "tests") {
-    if (v.list_price_paise && v.list_price_paise < v.price_paise)
-      fail(400, "List price must cover the booking price.");
-    if (v.component_ids?.length) {
-      const ids = v.component_ids;
-      if (
-        ids.length < 2 ||
-        new Set(ids).size !== ids.length ||
-        ids.includes(recordId)
-      )
-        fail(400, "Select at least two different individual tests.");
-      const parts = await query(
-        "SELECT id,home_collection FROM lab_tests WHERE active AND cardinality(component_ids)=0 AND id=ANY($1::bigint[])",
-        [ids],
-      );
-      if (parts.length !== ids.length)
-        fail(400, "Packages can only contain active individual tests.");
-      if (v.home_collection && parts.some((t) => !t.home_collection))
-        fail(400, "Each included test must allow home collection.");
-    }
-    if (
-      recordId &&
-      (!v.active || v.component_ids?.length || !v.home_collection)
-    ) {
-      const [parent] = await query(
-        "SELECT name FROM lab_tests WHERE active AND $1=ANY(component_ids) AND ($2::boolean OR home_collection) LIMIT 1",
-        [recordId, Boolean(!v.active || v.component_ids?.length)],
-      );
-      if (parent) fail(409, "Update the linked package first: " + parent.name);
-    }
   }
   if (req.params.type === "items") {
     if (

@@ -54,6 +54,8 @@ export async function createLabOrder(db, user, v) {
     if (Number(count.n) >= slot.capacity)
       fail(409, "This collection window is full.");
   } else v.collection_slot_id = null;
+  // Keep a package and its components stable until the order and its invoice have committed.
+  await db.query("LOCK TABLE lab_tests IN SHARE MODE");
   const tests = [];
   for (const tid of v.test_ids) {
     const [t] = await db.query(

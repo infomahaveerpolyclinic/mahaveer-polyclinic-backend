@@ -33,6 +33,6 @@ Set `CLOUDINARY_URL` on the API server as `cloudinary://API_KEY:API_SECRET@CLOUD
 
 ## Deployment
 
-The backend SQL directory covers 001 through 008. For an existing 008 installation, use the separate database folder and START_HERE.txt at the root of the release. The pre-release records are never loaded by the migration command.
+The backend SQL directory covers 001 through 008. An existing installation at 008 needs no database changes for Lab inventory. See START_HERE.txt in the release folder. Keep the current database and the existing environment settings.
 
 Production still requires your database credentials and CA certificate, domains, real clinic information, WhatsApp credentials/approved templates and either UPI settings or optional Razorpay credentials. Online patient registration requires working WhatsApp OTP delivery. Reception can register patients while that integration is pending.

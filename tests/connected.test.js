@@ -2901,3 +2901,261 @@ test("Pharmacy print data retains the original seller and batch after a settings
     "Local seller A",
   );
 });
+
+const inventoryPath = "/lab-inventory";
+const labValues = {
+  name: "Inventory panel",
+  code: "LC-091",
+  sample_type: "Serum",
+  category: "Chemistry",
+  turnaround_hours: 8,
+  price_paise: 36000,
+  list_price_paise: 41500,
+  image_url: catalogPhoto,
+  home_collection: true,
+};
+const listLab = async (role = "lab_manager") =>
+  ok(await call(role, "get", inventoryPath));
+const loadTest = async (id) => (await listLab()).find((t) => t.id === id);
+test("Laboratory access is restricted to the lab team and owner, respecting Laboratory permissions", async () => {
+  for (const role of [
+    null,
+    "receptionist",
+    "patient",
+    "doctor",
+    "physio",
+    "pharmacy",
+    "accountant",
+  ]) {
+    assert.equal(
+      (await call(role, "get", inventoryPath)).status,
+      role ? 403 : 401,
+    );
+    assert.equal(
+      (await call(role, "post", inventoryPath, labValues)).status,
+      role ? 403 : 401,
+    );
+  }
+  const who = actors.lab.user.id;
+  const [prior] = await query("SELECT page_access FROM users WHERE id=$1", [
+    who,
+  ]);
+  try {
+    await query("UPDATE users SET page_access=$1 WHERE id=$2", [
+      JSON.stringify({ lab: "read" }),
+      who,
+    ]);
+    await listLab("lab");
+    assert.equal(
+      (await call("lab", "post", inventoryPath, labValues)).status,
+      403,
+    );
+    assert.equal(
+      (
+        await call("lab", "delete", inventoryPath + "/1", {
+          revision: "0".repeat(32),
+        })
+      ).status,
+      403,
+    );
+    await query("UPDATE users SET page_access=$1 WHERE id=$2", [
+      JSON.stringify({ lab: "hidden" }),
+      who,
+    ]);
+    assert.equal((await call("lab", "get", inventoryPath)).status, 403);
+  } finally {
+    await query("UPDATE users SET page_access=$1 WHERE id=$2", [
+      JSON.stringify(prior.page_access),
+      who,
+    ]);
+  }
+});
+test("Staff and owner manage the same listings, check stale edits, record activity and protect active packages", async () => {
+  const add = async (v) =>
+    ok(
+      await call("lab_manager", "post", inventoryPath, { ...labValues, ...v }),
+      201,
+    );
+  const a = await add({}),
+    b = await add({ code: "LC-092", name: "Inventory marker" });
+  const record = await loadTest(a.id),
+    path = inventoryPath + "/" + a.id;
+  const check = async (live) => {
+    for (const who of [null, "patient"]) {
+      const list = ok(await call(who, "get", "/public/catalog")).tests;
+      assert.equal(
+        list.some((t) => t.id === a.id),
+        live,
+      );
+      assert(
+        list.every(
+          (t) =>
+            !(
+              "used_in_orders" in t ||
+              "revision" in t ||
+              "reference_note" in t
+            ),
+        ),
+      );
+    }
+  };
+  await check(true);
+  assert.equal(
+    (
+      await call("owner", "post", inventoryPath, {
+        ...labValues,
+        code: "lc-091",
+      })
+    ).status,
+    409,
+  );
+  assert.equal(
+    (
+      await call("lab_manager", "post", inventoryPath, {
+        ...labValues,
+        image_url: "",
+        code: "LC-099",
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (await call("lab", "put", path, { ...record, list_price_paise: 1 })).status,
+    400,
+  );
+  const changed = ok(
+    await call("lab", "put", path, { ...record, price_paise: 36500 }),
+  );
+  assert.equal(changed.price_paise, 36500);
+  assert.equal((await call("owner", "put", path, record)).status, 409);
+  const toggle = async (testId, active, status = 200) =>
+    ok(
+      await call("owner", "patch", inventoryPath + "/" + testId, {
+        active,
+        revision: (await loadTest(testId)).revision,
+      }),
+      status,
+    );
+  await toggle(a.id, false);
+  await check(false);
+  await toggle(a.id, true);
+  await check(true);
+  const pack = await add({
+    code: "LC-093",
+    name: "Inventory pair",
+    component_ids: [a.id, b.id],
+  });
+  await toggle(a.id, false, 409);
+  assert.equal(
+    (
+      await call("lab", "delete", path, {
+        revision: (await loadTest(a.id)).revision,
+      })
+    ).status,
+    409,
+  );
+  await toggle(pack.id, false);
+  await toggle(a.id, false);
+  await toggle(pack.id, true, 400);
+  await toggle(a.id, true);
+  const remove = async (testId) =>
+    ok(
+      await call("lab_manager", "delete", inventoryPath + "/" + testId, {
+        revision: (await loadTest(testId)).revision,
+      }),
+    );
+  await remove(pack.id);
+  await remove(a.id);
+  await remove(b.id);
+  await check(false);
+  const log = ok(await call("owner", "get", path + "/history"));
+  assert(
+    log.some((r) => r.action === "delete") &&
+      log.some((r) => r.action === "update") &&
+      log.some((r) => r.action === "pause"),
+  );
+});
+test("Lab listings with orders, linked partners or historical package items are retained", async () => {
+  const stockItem = async (code, name, component_ids = []) =>
+    ok(
+      await call("lab_manager", "post", inventoryPath, {
+        ...labValues,
+        code,
+        name,
+        component_ids,
+      }),
+      201,
+    );
+  const testA = await stockItem("LP-010", "Primary indicator");
+  const testB = await stockItem("LP-011", "Secondary indicator");
+  const pack = await stockItem("LP-012", "Two indicators", [
+    testA.id,
+    testB.id,
+  ]);
+  ok(
+    await call("patient", "post", "/patient/lab-orders", {
+      test_ids: [pack.id],
+      collection_mode: "clinic",
+    }),
+    201,
+  );
+  const history = await loadTest(pack.id);
+  assert(history.used_in_orders);
+  assert.equal(
+    (
+      await call("lab_manager", "delete", inventoryPath + "/" + pack.id, {
+        revision: history.revision,
+      })
+    ).status,
+    409,
+  );
+  const row = await loadTest(testA.id);
+  assert(row.used_in_orders);
+  const path = inventoryPath + "/" + row.id;
+  assert.equal(
+    (await call("owner", "delete", path, { revision: row.revision })).status,
+    409,
+  );
+  assert.equal(
+    (await call("owner", "put", path, { ...row, name: row.name + " extra" }))
+      .status,
+    409,
+  );
+  const c = ok(
+    await call("owner", "post", inventoryPath, {
+      ...labValues,
+      code: "LC-094",
+    }),
+    201,
+  );
+  const [partner] = await query(
+    "INSERT INTO lab_partners(name,phone) VALUES('Pathology department','910000000077') RETURNING id",
+  );
+  await query(
+    "INSERT INTO lab_partner_prices(partner_id,test_id,price_paise) VALUES($1,$2,100)",
+    [partner.id, c.id],
+  );
+  const linked = await loadTest(c.id);
+  assert(linked.has_rates);
+  assert.equal(
+    (
+      await call("lab_manager", "delete", inventoryPath + "/" + c.id, {
+        revision: linked.revision,
+      })
+    ).status,
+    409,
+  );
+});
+
+test("An incomplete checkup is flagged in inventory and hidden from the patient website", async () => {
+  const t = ok(await call("owner", "post", inventoryPath, {
+    ...labValues, name: "Two indices", code: "LP-013",
+  }), 201);
+  // Simulate a legacy import with two missing components.
+  await query("UPDATE lab_tests SET component_ids=ARRAY[-1,-2]::bigint[] WHERE id=$1", [t.id]);
+  assert.equal((await loadTest(t.id)).parts_ready, false);
+  for (const who of [null, "patient"]) {
+    const rows = ok(await call(who, "get", "/public/catalog")).tests;
+    assert(!rows.some((v) => v.id === t.id));
+  }
+});
