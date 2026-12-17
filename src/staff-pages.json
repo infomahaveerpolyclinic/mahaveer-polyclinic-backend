@@ -257,5 +257,16 @@
       "accountant"
     ],
     "writers": []
+  },
+  "products": {
+    "title": "Website products",
+    "roles": [
+      "pharmacy",
+      "inventory"
+    ],
+    "writers": [
+      "pharmacy",
+      "inventory"
+    ]
   }
 }

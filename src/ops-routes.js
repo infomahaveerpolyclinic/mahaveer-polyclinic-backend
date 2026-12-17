@@ -443,7 +443,7 @@ R.get(
     );
     for (const o of orders)
       o.items = await query(
-        "SELECT oi.*,i.name,i.prescription_required,i.sellable_stock FROM pharmacy_order_items oi JOIN inventory_summary i ON i.id=oi.item_id WHERE oi.order_id=$1",
+        "SELECT oi.*,i.name,i.prescription_required,least(i.sellable_stock,i.available_stock+CASE WHEN oi.reserved_until>now() THEN oi.quantity ELSE 0 END) AS sellable_stock FROM pharmacy_order_items oi JOIN pharmacy_availability i ON i.id=oi.item_id WHERE oi.order_id=$1",
         [o.id],
       );
     res.json(orders);
@@ -498,6 +498,11 @@ R.post(
       if (!transitions[o.status]?.includes(v.action))
         fail(409, "This order action is not available.");
       let invoiceId = o.invoice_id;
+      if (["accept", "reject"].includes(v.action))
+        await db.query(
+          "UPDATE pharmacy_order_items SET reserved_until=NULL WHERE order_id=$1",
+          [o.id],
+        );
       if (v.action === "accept") {
         const items = await db.query(
           "SELECT item_id,quantity FROM pharmacy_order_items WHERE order_id=$1",

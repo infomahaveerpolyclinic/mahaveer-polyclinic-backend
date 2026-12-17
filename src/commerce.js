@@ -106,6 +106,11 @@ R.post(
         ],
       );
       // Resolve newly introduced products once, before locking all existing products in ID order.
+      if (v.lines.some((l) => !l.item_id))
+        await db.query(
+          "LOCK TABLE inventory_items IN SHARE ROW EXCLUSIVE MODE",
+        );
+      else await db.query("LOCK TABLE inventory_items IN ROW EXCLUSIVE MODE");
       const added = new Map();
       for (const l of v.lines
         .filter((x) => !x.item_id)
@@ -114,7 +119,6 @@ R.post(
           !l.sku ||
           !l.name ||
           !l.pack ||
-          !l.image_url ||
           l.prescription_required === undefined ||
           l.gst_bps === undefined
         )
@@ -147,7 +151,7 @@ R.post(
               l.hsn_code,
               l.manufacturer,
               l.category,
-              l.image_url,
+              l.image_url || "",
               l.prescription_required,
               l.selling_price_paise,
               l.gst_bps,
@@ -166,6 +170,8 @@ R.post(
           [l.item_id],
         );
         if (!item) fail(400, "Choose an active product on row " + l.row + ".");
+        if (item.kind === "medicine" && !(l.selling_price_paise > 0))
+          fail(400, "Enter a positive selling rate for " + item.name + ".");
         const tag = item.id + ":" + l.batch_no.toLowerCase();
         if (used.has(tag))
           fail(400, "Combine duplicate batches on row " + l.row + ".");

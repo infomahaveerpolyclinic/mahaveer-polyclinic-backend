@@ -151,6 +151,15 @@ export async function dispense(
         409,
         "Requested quantity exceeds the undispensed prescription quantity.",
       );
+    const [availability] = await db.query(
+      "SELECT available_stock FROM pharmacy_availability WHERE id=$1",
+      [item.id],
+    );
+    if (Number(availability.available_stock) < selected.quantity)
+      fail(
+        409,
+        "Insufficient unexpired, unreserved stock for " + item.name + ".",
+      );
     const batches = await db.query(
       "SELECT * FROM inventory_batches WHERE item_id=$1 AND quantity>0 AND expires_on>=CURRENT_DATE ORDER BY expires_on,id FOR UPDATE",
       [item.id],

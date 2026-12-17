@@ -1,4 +1,11 @@
-import { labInventory, writeLabTest, labPrivateSql, labPartsReadySql } from "./lab-inventory.js";
+import { pharmacyStore } from "./pharmacy-store.js";
+import { dayIST } from "./events.js";
+import {
+  labInventory,
+  writeLabTest,
+  labPrivateSql,
+  labPartsReadySql,
+} from "./lab-inventory.js";
 import { commerce } from "./commerce.js";
 import {
   staffPageAccess,
@@ -378,7 +385,9 @@ R.get(
     data.referrers = await query("SELECT * FROM referrers ORDER BY name");
     data.departments = await query("SELECT * FROM departments ORDER BY name");
     data.programs = await query("SELECT * FROM care_programs ORDER BY id");
-    data.items = await query("SELECT * FROM inventory_summary ORDER BY name");
+    data.items = await query(
+      "SELECT * FROM pharmacy_availability ORDER BY name",
+    );
     data.suppliers = ["owner", "pharmacy", "inventory", "accountant"].includes(
       req.user.role,
     )
@@ -528,7 +537,7 @@ R.get(
       );
     if (["owner", "inventory", "pharmacy"].includes(role)) {
       data.low_stock = await query(
-        "SELECT * FROM inventory_summary WHERE sellable_stock<=reorder_level ORDER BY sellable_stock LIMIT 8",
+        "SELECT * FROM pharmacy_availability WHERE available_stock<=reorder_level ORDER BY available_stock LIMIT 8",
       );
       data.expiring = await query(
         "SELECT b.*,i.name FROM inventory_batches b JOIN inventory_items i ON i.id=b.item_id WHERE b.quantity>0 AND b.expires_on<=CURRENT_DATE+60 ORDER BY b.expires_on LIMIT 8",
@@ -1276,7 +1285,26 @@ R.get(
   "/inventory",
   roles("owner", "pharmacy", "inventory"),
   A(async (req, res) => {
-    const items = await query("SELECT * FROM inventory_summary ORDER BY name");
+    if (req.query.ledger === "1") {
+      const before = req.query.before ? id.parse(req.query.before) : null;
+      const term = z
+        .string()
+        .trim()
+        .max(200)
+        .parse(req.query.term || "");
+      const page = await query(
+        `SELECT m.*,i.name,i.sku,i.barcode,i.image_url,b.batch_no,u.name AS actor,s.name AS supplier_name,p.bill_number
+ FROM stock_movements m JOIN inventory_batches b ON b.id=m.batch_id JOIN inventory_items i ON i.id=b.item_id JOIN users u ON u.id=m.created_by
+ LEFT JOIN suppliers s ON s.id=b.supplier_id LEFT JOIN purchase_bills p ON p.id=b.purchase_bill_id
+ WHERE ($1::bigint IS NULL OR m.id<$1) AND ($2::text='' OR strpos(lower(concat_ws(' ',i.name,i.sku,i.generic_name,i.barcode,i.hsn_code,i.manufacturer,b.batch_no,s.name,p.bill_number,m.invoice_id,m.kind,m.reason,u.name,m.created_at::date)),lower($2))>0)
+ ORDER BY m.id DESC LIMIT 101`,
+        [before, term],
+      );
+      return res.json({ rows: page.slice(0, 100), more: page.length > 100 });
+    }
+    const items = await query(
+      "SELECT * FROM pharmacy_availability ORDER BY name",
+    );
     const batches = await query(
       "SELECT b.*,i.name,i.sku,i.barcode,i.manufacturer,i.image_url,s.name AS supplier_name,p.bill_number FROM inventory_batches b JOIN inventory_items i ON i.id=b.item_id LEFT JOIN suppliers s ON s.id=b.supplier_id LEFT JOIN purchase_bills p ON p.id=b.purchase_bill_id ORDER BY b.expires_on",
     );
@@ -1288,11 +1316,12 @@ R.get(
 );
 R.post(
   "/inventory/adjust",
-  roles("owner", "inventory"),
+  roles("owner", "inventory", "pharmacy"),
   A(async (req, res) => {
     const v = parse(
       z.object({
         batch_id: id,
+        expected_quantity: z.number().int().nonnegative().optional(),
         quantity: z.coerce
           .number()
           .int()
@@ -1316,6 +1345,24 @@ R.post(
         "SELECT * FROM inventory_batches WHERE id=$1 FOR UPDATE",
         [v.batch_id],
       );
+      if (req.user.role === "pharmacy" && v.expected_quantity === undefined)
+        fail(403, "Enter the current count to adjust stock.");
+      if (
+        v.expected_quantity !== undefined &&
+        v.expected_quantity !== Number(b.quantity)
+      )
+        fail(409, "Stock changed. Refresh and recount this batch.");
+      if (v.quantity < 0 && b.expires_on >= dayIST()) {
+        const [av] = await db.query(
+          "SELECT available_stock FROM pharmacy_availability WHERE id=$1",
+          [b.item_id],
+        );
+        if (Number(av.available_stock) + v.quantity < 0)
+          fail(
+            409,
+            "This reduction would use reserved stock. Review pending orders first.",
+          );
+      }
       if (Number(b.quantity) + v.quantity < 0)
         fail(409, "Adjustment would make stock negative.");
       await db.query(
@@ -1922,6 +1969,7 @@ const catalogs = {
   },
 };
 R.use("/lab-inventory", labInventory);
+R.use("/store-products", pharmacyStore);
 async function catalogWrite(req, res) {
   // The owner catalogue shares the same validation and history safeguards as Laboratory.
   if (req.params.type === "tests") return writeLabTest(req, res);
@@ -1956,7 +2004,12 @@ async function catalogWrite(req, res) {
     )
       fail(409, "This code or barcode is already in use.");
   }
-  await applyCatalogImage(req.params.type, def.table, v, req.body, recordId);
+  if (
+    !(req.params.type === "items" && req.path.startsWith("/purchases/")) ||
+    v.image_url ||
+    req.body.image_data
+  )
+    await applyCatalogImage(req.params.type, def.table, v, req.body, recordId);
   const keys = Object.keys(v),
     values = Object.values(v);
   let rows;
@@ -2008,7 +2061,7 @@ R.get(
       invoices:
         "SELECT invoice_no,patient_id,kind,total_paise,paid_paise,balance_paise,created_at FROM invoice_balances ORDER BY id",
       stock:
-        "SELECT sku,name,total_stock,sellable_stock,expired_stock,expiring_stock,reorder_level FROM inventory_summary ORDER BY name",
+        "SELECT sku,name,total_stock,sellable_stock,reserved_stock,available_stock,expired_stock,expiring_stock,reorder_level FROM pharmacy_availability ORDER BY name",
       payments:
         "SELECT id,invoice_id,amount_paise,kind,method,reference,created_at FROM payments ORDER BY id",
       referrals:

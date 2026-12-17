@@ -172,7 +172,7 @@ before(async () => {
     "INSERT INTO lab_tests(code,name,sample_type,price_paise,home_collection) VALUES('T-ONE','Test analyte','Blood',10000,true) RETURNING *",
   );
   [f.item] = await query(
-    "INSERT INTO inventory_items(sku,name,kind,selling_price_paise,reorder_level,home_delivery) VALUES('T-MED','Test medicine','medicine',2000,5,true) RETURNING *",
+    "INSERT INTO inventory_items(sku,name,kind,selling_price_paise,reorder_level,home_delivery,web_published) VALUES('T-MED','Test medicine','medicine',2000,5,true,true) RETURNING *",
   );
   [f.supplier] = await query(
     "INSERT INTO suppliers(name) VALUES('Test supplier') RETURNING *",
@@ -2201,9 +2201,20 @@ test("Catalog images are uploaded on save and persist as optimized URLs across p
     let records;
     if (type === "refreshments")
       records = ok(await call("receptionist", "get", "/refreshments"));
-    else if (type === "items")
+    else if (type === "items") {
+      const entry = ok(await call("owner", "get", "/store-products")).find(
+        (i) => i.id === record.id,
+      );
+      assert.equal(entry.web_published, false);
+      ok(
+        await call("owner", "post", "/store-products/save", {
+          rows: [
+            { sku: entry.sku, revision: entry.revision, web_published: true },
+          ],
+        }),
+      );
       records = ok(await call(null, "get", "/public/medicines"));
-    else records = ok(await call(null, "get", "/public/catalog"))[type];
+    } else records = ok(await call(null, "get", "/public/catalog"))[type];
     assert.equal(
       records.find((row) => row.id === record.id).image_url,
       record.image_url,
@@ -2665,6 +2676,17 @@ test("Purchase permissions, discounted GST totals, free packs, duplicate invoice
     "SELECT * FROM inventory_summary WHERE sku='COM-101'",
   );
   assert.equal(prod.sellable_stock, 12);
+  const listing = ok(await call("pharmacy", "get", "/store-products")).find(
+    (i) => i.id === prod.id,
+  );
+  assert.equal(listing.web_published, false);
+  ok(
+    await call("pharmacy", "post", "/store-products/save", {
+      rows: [
+        { sku: prod.sku, revision: listing.revision, web_published: true },
+      ],
+    }),
+  );
   assert.equal(prod.next_tax, 500);
   assert.equal(prod.barcode, "001900");
   const payment = {
@@ -3148,14 +3170,259 @@ test("Lab listings with orders, linked partners or historical package items are 
 });
 
 test("An incomplete checkup is flagged in inventory and hidden from the patient website", async () => {
-  const t = ok(await call("owner", "post", inventoryPath, {
-    ...labValues, name: "Two indices", code: "LP-013",
-  }), 201);
+  const t = ok(
+    await call("owner", "post", inventoryPath, {
+      ...labValues,
+      name: "Two indices",
+      code: "LP-013",
+    }),
+    201,
+  );
   // Simulate a legacy import with two missing components.
-  await query("UPDATE lab_tests SET component_ids=ARRAY[-1,-2]::bigint[] WHERE id=$1", [t.id]);
+  await query(
+    "UPDATE lab_tests SET component_ids=ARRAY[-1,-2]::bigint[] WHERE id=$1",
+    [t.id],
+  );
   assert.equal((await loadTest(t.id)).parts_ready, false);
   for (const who of [null, "patient"]) {
     const rows = ok(await call(who, "get", "/public/catalog")).tests;
     assert(!rows.some((v) => v.id === t.id));
   }
+});
+
+const listStore = async () =>
+  ok(await call("pharmacy", "get", "/store-products"));
+const saveStore = (...rows) =>
+  call("pharmacy", "post", "/store-products/save", { rows });
+const checkPublic = async (who = null) =>
+  ok(await call(who, "get", "/public/medicines"));
+const storeRow = (sku) => ({
+  sku,
+  name: "Wellness " + sku,
+  pack: "Pack",
+  image_url: catalogPhoto,
+  prescription_required: false,
+  web_published: true,
+});
+async function storeWithBatch(sku) {
+  const [entry] = ok(await saveStore(storeRow(sku))).products;
+  await query(
+    "UPDATE inventory_items SET selling_price_paise=1500 WHERE id=$1",
+    [entry.id],
+  );
+  const [lot] = await query(
+    "INSERT INTO inventory_batches(item_id,batch_no,expires_on,quantity,cost_price_paise,selling_price_paise) VALUES($1,'A',CURRENT_DATE+30,9,1000,1500) RETURNING *",
+    [entry.id],
+  );
+  return lot;
+}
+const stock = async (id) =>
+  (await query("SELECT * FROM pharmacy_availability WHERE id=$1", [id]))[0];
+const checkout = async (item_id, quantity) => {
+  ok(await call("patient3", "put", "/patient/cart/" + item_id, { quantity }));
+  return ok(
+    await call("patient3", "post", "/patient/orders", {
+      delivery_mode: "pickup",
+      request_key: randomUUID(),
+    }),
+    201,
+  );
+};
+const counter = (item_id, quantity) =>
+  call("pharmacy", "post", "/pharmacy/sales", {
+    patient_id: f.patient.id,
+    request_key: randomUUID(),
+    items: [{ item_id, quantity }],
+  });
+const action = (order, action) =>
+  call("pharmacy", "post", "/pharmacy/orders/" + order.id + "/action", {
+    action,
+    note: "Availability confirmed",
+  });
+test("Publishing is role restricted, atomic and cannot change quantity, Rx or a newer edit", async () => {
+  assert.equal((await call("patient", "get", "/store-products")).status, 403);
+  assert.equal(
+    (
+      await call("lab", "post", "/store-products/save", {
+        rows: [storeRow("W1")],
+      })
+    ).status,
+    403,
+  );
+  assert.equal((await saveStore(storeRow("W1"), storeRow("w1"))).status, 400);
+  assert.equal(
+    (
+      await saveStore(storeRow("W1"), {
+        ...storeRow("W2"),
+        image_url: undefined,
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (await saveStore({ ...storeRow("W1"), quantity: 100 })).status,
+    400,
+  );
+  assert.equal(
+    (await listStore()).some((p) => p.sku === "W1"),
+    false,
+  );
+  ok(await saveStore(storeRow("W1"), storeRow("W2")));
+  const w = (await listStore()).find((p) => p.sku === "W1");
+  assert.equal(w.available_stock, 0);
+  assert.equal(
+    (await checkPublic()).some((i) => i.sku === "W1"),
+    false,
+  );
+  const patch = {
+    sku: w.sku,
+    revision: w.revision,
+    web_published: true,
+    health_group: "Heart care",
+  };
+  assert.equal(
+    (await saveStore({ ...patch, prescription_required: true })).status,
+    409,
+  );
+  ok(await saveStore(patch));
+  assert.equal((await saveStore(patch)).status, 409);
+});
+test("Receipt without photo stays hidden until published, then signed in and guest catalogs agree", async () => {
+  const line = {
+    ...f.receipt.l,
+    sku: "SPR-009",
+    name: "Vera Gel",
+    barcode: "009713",
+    image_url: undefined,
+  };
+  ok(
+    await call("inventory", "post", "/purchases", {
+      ...f.receipt.request,
+      bill_number: "SUP-009",
+      lines: [line],
+    }),
+    201,
+  );
+  const i = (await listStore()).find((i) => i.sku === line.sku);
+  assert.equal(i.available_stock, 12);
+  assert.equal(i.web_published, false);
+  assert.equal(
+    (await checkPublic()).some((v) => v.id === i.id),
+    false,
+  );
+  const edit = { sku: i.sku, revision: i.revision, web_published: true };
+  assert.equal((await saveStore(edit)).status, 400);
+  ok(
+    await saveStore({
+      ...edit,
+      image_url: catalogPhoto,
+      health_group: "Skin care",
+    }),
+  );
+  const published = (await checkPublic()).find((v) => v.id === i.id);
+  assert.equal(published.health_group, "Skin care");
+  assert.equal(published.sellable_stock, 12);
+  assert.deepEqual(
+    published,
+    (await checkPublic("patient")).find((v) => v.id === i.id),
+  );
+  ok(
+    await saveStore({
+      sku: i.sku,
+      revision: (await stock(i.id)).revision,
+      web_published: false,
+    }),
+  );
+  assert.equal(
+    (await checkPublic()).some((v) => v.id === i.id),
+    false,
+  );
+  assert.equal((await stock(i.id)).total_stock, 12);
+});
+test("Holds protect counter sales and corrections and release on patient cancellation, rejection or timeout", async () => {
+  const { id, item_id } = await storeWithBatch("HOLD-009");
+  const order = await checkout(item_id, 7);
+  assert.equal((await stock(item_id)).available_stock, 2);
+  assert.equal((await counter(item_id, 3)).status, 409);
+  const adjust = (expected_quantity, quantity) =>
+    call("pharmacy", "post", "/inventory/adjust", {
+      batch_id: id,
+      expected_quantity,
+      quantity,
+      reason: "Counted on shelf",
+    });
+  assert.equal((await adjust(9, -3)).status, 409);
+  const cancel = "/patient/orders/" + order.id + "/cancel";
+  assert.equal((await call("patient2", "post", cancel, {})).status, 404);
+  ok(await call("patient3", "post", cancel, {}));
+  ok(await call("patient3", "post", cancel, {}));
+  assert.equal((await stock(item_id)).available_stock, 9);
+  ok(await action(await checkout(item_id, 5), "reject"));
+  assert.equal((await stock(item_id)).reserved_stock, 0);
+  const expired = await checkout(item_id, 6);
+  await query(
+    "UPDATE pharmacy_order_items SET reserved_until=now()-interval '1 minute' WHERE order_id=$1",
+    [expired.id],
+  );
+  assert.equal((await stock(item_id)).available_stock, 9);
+  ok(await adjust(9, -4));
+  assert.equal((await adjust(9, -1)).status, 409);
+  assert.equal((await action(expired, "accept")).status, 409);
+  assert.equal((await stock(item_id)).total_stock, 5);
+});
+test("Accept deducts once in expiry order, skips expired lots and records batch history", async () => {
+  const { item_id } = await storeWithBatch("FEFO-009");
+  await query(
+    "INSERT INTO inventory_batches(item_id,batch_no,expires_on,quantity,cost_price_paise,selling_price_paise) VALUES($1,'B',CURRENT_DATE+1,3,900,1400),($1,'C',CURRENT_DATE-1,100,800,1300)",
+    [item_id],
+  );
+  const order = await checkout(item_id, 7);
+  assert.equal((await stock(item_id)).available_stock, 5);
+  const accepted = ok(await action(order, "accept"));
+  assert.equal((await action(order, "accept")).status, 409);
+  assert.equal(
+    (
+      await call(
+        "patient3",
+        "post",
+        "/patient/orders/" + order.id + "/cancel",
+        {},
+      )
+    ).status,
+    409,
+  );
+  assert.equal((await stock(item_id)).reserved_stock, 0);
+  const lots = await query(
+    "SELECT quantity FROM inventory_batches WHERE item_id=$1 ORDER BY batch_no",
+    [item_id],
+  );
+  assert.deepEqual(
+    lots.map((b) => b.quantity),
+    [5, 0, 100],
+  );
+  const movements = await query(
+    "SELECT quantity FROM stock_movements WHERE invoice_id=$1",
+    [accepted.invoice_id],
+  );
+  assert.equal(
+    movements.reduce((n, m) => n + m.quantity, 0),
+    -7,
+  );
+  ok(await counter(item_id, 5), 201);
+  assert.equal((await counter(item_id, 1)).status, 409);
+  assert.equal((await stock(item_id)).available_stock, 0);
+});
+
+test("Movement history finds older changes by SKU, respects cursor, and is private", async () => {
+  const path = "/inventory?ledger=1&term=FEFO-009";
+  const h = ok(await call("inventory", "get", path));
+  assert.equal(h.rows.length, 3);
+  const older = ok(
+    await call("pharmacy", "get", path + "&before=" + h.rows[0].id),
+  );
+  assert.equal(older.rows.length, 2);
+  assert.ok(
+    older.rows.every((r) => r.id < h.rows[0].id && r.sku === "FEFO-009"),
+  );
+  assert.equal((await call("patient", "get", path)).status, 403);
 });
