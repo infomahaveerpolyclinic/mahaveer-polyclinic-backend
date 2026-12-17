@@ -1,7 +1,3 @@
-# Catalog visibility update
-
-See READ_FIRST.txt in the release folder. This build uses version 008. The demo is read directly from the installed mahaveer_demo_008 schema. No migration is required for installations on 008.
-
 # Mahaveer Polyclinic — schema 008
 
 Use START_HERE.txt in the release folder for deployment, permissions and operating instructions. Older QA and POS notes describe previous versions.
@@ -37,6 +33,6 @@ Set `CLOUDINARY_URL` on the API server as `cloudinary://API_KEY:API_SECRET@CLOUD
 
 ## Deployment
 
-The release includes a versioned SQL directory in the backend, an existing-database upgrade, a fresh-install script and read-only verification queries. The supplied schema 005 can be upgraded using Upgrade_Mahaveer_006_008.sql. Read START_HERE.txt first.
+The backend SQL directory covers 001 through 008. For an existing 008 installation, use the separate database folder and START_HERE.txt at the root of the release. The pre-release records are never loaded by the migration command.
 
 Production still requires your database credentials and CA certificate, domains, real clinic information, WhatsApp credentials/approved templates and either UPI settings or optional Razorpay credentials. Online patient registration requires working WhatsApp OTP delivery. Reception can register patients while that integration is pending.
