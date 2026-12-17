@@ -453,8 +453,8 @@ R.get(
   A(async (req, res) => {
     res.json(
       await query(
-        "SELECT id,sku,name,generic_name,unit,category,manufacturer,pack,next_mrp AS mrp_paise,prescription_required,next_price AS selling_price_paise,next_tax AS tax_bps,sellable_stock,image_url,description,home_delivery FROM inventory_summary WHERE active=true AND kind='medicine' AND ($1::boolean OR (sku !~* $2 AND name !~* $2)) ORDER BY name",
-        [isQaPatient(req.user), qaFixturePattern],
+        "SELECT id,sku,name,generic_name,unit,category,manufacturer,pack,next_mrp AS mrp_paise,prescription_required,next_price AS selling_price_paise,next_tax AS tax_bps,sellable_stock,image_url,description,home_delivery FROM inventory_summary WHERE active=true AND kind='medicine' AND sku !~* $1 AND name !~* $1 ORDER BY name",
+        [qaFixturePattern],
       ),
     );
   }),

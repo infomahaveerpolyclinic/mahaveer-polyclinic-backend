@@ -7,7 +7,8 @@ import {
   hasPageOverrides,
 } from "./staff-page-access.js";
 import { applyCatalogImage } from "./catalog-images.js";
-import { isQaPatient, qaFixturePattern } from "./qa-catalog.js";
+import { demoCatalog } from "./demo-catalog.js";
+import { qaFixturePattern } from "./qa-catalog.js";
 import {
   bookVisit,
   settleInvoice,
@@ -149,7 +150,22 @@ const publicLimit = rateLimit({
   legacyHeaders: false,
   message: { error: "Too many requests. Please try again later." },
 });
-app.use("/api", authenticate, staffPageAccess);
+// A public GET has the same catalog for every session, including old QA accounts.
+app.get("/api/public/demo-catalog", demoCatalog);
+app.use(
+  "/api",
+  (req, res, next) => {
+    if (
+      ["GET", "HEAD"].includes(req.method) &&
+      /^\/public\/(catalog|medicines|slots|collection-slots)\/?$/i.test(
+        req.path,
+      )
+    )
+      return next();
+    return authenticate(req, res, next);
+  },
+  staffPageAccess,
+);
 app.use("/api", commerce);
 app.use("/api", advanced);
 const R = express.Router();
@@ -251,16 +267,14 @@ R.get(
   "/public/catalog",
   A(async (req, res) => {
     const [settings] = await query("SELECT * FROM clinic_settings WHERE id=1");
-    // Test-only clinicians are visible solely to signed-in QA patient accounts,
-    // never to public visitors or real patients. Admin/staff see full fixtures.
-    const qaCatalog = isQaPatient(req.user);
+    // Keep private test fixtures out of the bookable clinic catalog for everyone.
     const doctors = await query(
-      `SELECT d.id,d.name,d.qualification,d.specialization,d.bio,d.experience_years,d.consultation_fee_paise,d.image_url,p.name AS department FROM doctors d LEFT JOIN departments p ON p.id=d.department_id WHERE d.active=true AND ($1::boolean OR (d.is_demo=false AND d.name !~* $2)) ORDER BY d.id`,
-      [qaCatalog, qaFixturePattern],
+      `SELECT d.id,d.name,d.qualification,d.specialization,d.bio,d.experience_years,d.consultation_fee_paise,d.image_url,p.name AS department FROM doctors d LEFT JOIN departments p ON p.id=d.department_id WHERE d.active=true AND d.is_demo=false AND d.name !~* $1 ORDER BY d.id`,
+      [qaFixturePattern],
     );
     const tests = await query(
-      "SELECT id,name,code,category,sample_type,turnaround_hours,preparation,price_paise,image_url,home_collection,component_ids,audience,list_price_paise FROM lab_tests t WHERE active=true AND ($1::boolean OR (code !~* $2 AND name !~* $2)) AND NOT EXISTS (SELECT 1 FROM lab_tests x WHERE x.id=ANY(t.component_ids) AND (NOT x.active OR cardinality(x.component_ids)>0 OR (t.home_collection AND NOT x.home_collection) OR (NOT $1::boolean AND (x.code ~* $2 OR x.name ~* $2)))) ORDER BY name",
-      [qaCatalog, qaFixturePattern],
+      "SELECT id,name,code,category,sample_type,turnaround_hours,preparation,price_paise,image_url,home_collection,component_ids,audience,list_price_paise FROM lab_tests t WHERE active=true AND code !~* $1 AND name !~* $1 AND NOT EXISTS (SELECT 1 FROM lab_tests x WHERE x.id=ANY(t.component_ids) AND (NOT x.active OR cardinality(x.component_ids)>0 OR (t.home_collection AND NOT x.home_collection) OR (x.code ~* $1 OR x.name ~* $1))) ORDER BY name",
+      [qaFixturePattern],
     );
     const programs = await query(
       "SELECT * FROM care_programs WHERE active=true ORDER BY id",
@@ -306,10 +320,10 @@ R.get(
   A(async (req, res) => {
     const d = id.parse(req.query.doctor_id),
       day = date.parse(req.query.date);
-    const qaCatalog = isQaPatient(req.user);
+
     const slots = await query(
-      `SELECT s.* FROM doctor_slots s JOIN doctors d ON d.id=s.doctor_id WHERE s.doctor_id=$1 AND (s.starts_at AT TIME ZONE 'Asia/Kolkata')::date=$2::date AND s.starts_at>now() AND s.available=true AND d.active=true AND ($3::boolean OR (d.is_demo=false AND d.name !~* $4)) AND NOT EXISTS(SELECT 1 FROM appointments a WHERE a.slot_id=s.id AND a.status NOT IN ('cancelled','no_show')) ORDER BY s.starts_at`,
-      [d, day, qaCatalog, qaFixturePattern],
+      `SELECT s.* FROM doctor_slots s JOIN doctors d ON d.id=s.doctor_id WHERE s.doctor_id=$1 AND (s.starts_at AT TIME ZONE 'Asia/Kolkata')::date=$2::date AND s.starts_at>now() AND s.available=true AND d.active=true AND d.is_demo=false AND d.name !~* $3 AND NOT EXISTS(SELECT 1 FROM appointments a WHERE a.slot_id=s.id AND a.status NOT IN ('cancelled','no_show')) ORDER BY s.starts_at`,
+      [d, day, qaFixturePattern],
     );
     res.json(slots);
   }),

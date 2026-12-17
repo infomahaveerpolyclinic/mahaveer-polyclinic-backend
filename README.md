@@ -1,3 +1,7 @@
+# Catalog visibility update
+
+See READ_FIRST.txt in the release folder. This build uses version 008. The demo is read directly from the installed mahaveer_demo_008 schema. No migration is required for installations on 008.
+
 # Mahaveer Polyclinic — schema 008
 
 Use START_HERE.txt in the release folder for deployment, permissions and operating instructions. Older QA and POS notes describe previous versions.
