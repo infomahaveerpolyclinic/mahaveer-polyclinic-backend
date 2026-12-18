@@ -313,7 +313,11 @@ R.get(
     const dealer = req.query.dealer ? id.parse(req.query.dealer) : null;
     const rows = await query(
       `SELECT b.*,s.name AS supplier_name,u.name AS received_by,
- (SELECT json_agg(t ORDER BY t.id) FROM (SELECT l.*,i.name,i.barcode,i.manufacturer FROM purchase_bill_lines l JOIN inventory_items i ON i.id=l.item_id WHERE l.purchase_bill_id=b.id)t) AS lines,
+ COALESCE((
+   SELECT json_agg(t ORDER BY t.id)
+   FROM (SELECT l.*,i.name,i.barcode,i.manufacturer FROM purchase_bill_lines l
+         JOIN inventory_items i ON i.id=l.item_id WHERE l.purchase_bill_id=b.id) t
+ ), '[]'::json) AS lines,
  COALESCE((SELECT json_agg(t ORDER BY t.id) FROM (SELECT p.*,u.name AS recorded_by FROM supplier_payments p JOIN users u ON u.id=p.created_by WHERE p.purchase_bill_id=b.id)t),'[]') AS payments
  FROM purchase_balances b JOIN suppliers s ON s.id=b.supplier_id JOIN users u ON u.id=b.created_by
  WHERE ($1::bigint IS NULL OR b.supplier_id=$1) ORDER BY b.bill_date DESC,b.id DESC`,

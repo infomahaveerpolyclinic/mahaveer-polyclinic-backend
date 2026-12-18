@@ -3426,3 +3426,30 @@ test("Movement history finds older changes by SKU, respects cursor, and is priva
   );
   assert.equal((await call("patient", "get", path)).status, 403);
 });
+
+test("purchase history keeps a bill without item rows and returns stable arrays", async () => {
+  const [dealer] = await query(
+    "INSERT INTO suppliers(name) VALUES('Ledger regression supplier') RETURNING id",
+  );
+  const [bill] = await query(
+    "INSERT INTO purchase_bills(supplier_id,bill_number,bill_date,due_date,document_id,total_paise,created_by) VALUES($1,'NO-LINES',CURRENT_DATE,CURRENT_DATE,$2,12345,$3) RETURNING id",
+    [dealer.id, f.document.id, actors.pharmacy.user.id],
+  );
+  const path = "/purchases?dealer=" + dealer.id;
+  const [unpaid] = ok(await call("owner", "get", path));
+  assert.deepEqual(unpaid.lines, []);
+  assert.deepEqual(unpaid.payments, []);
+  assert.equal(Number(unpaid.balance_paise), 12345);
+
+  await query(
+    "INSERT INTO supplier_payments(purchase_bill_id,amount_paise,method,reference,idempotency_key,created_by) VALUES($1,2000,'cash','ref',$2,$3)",
+    [bill.id, randomUUID(), actors.pharmacy.user.id],
+  );
+  for (const role of ["owner", "pharmacy"]) {
+    const [updated] = ok(await call(role, "get", path));
+    assert.equal(updated.id, bill.id);
+    assert.deepEqual(updated.lines, []);
+    assert.equal(updated.payments.length, 1);
+    assert.equal(Number(updated.balance_paise), 10345);
+  }
+});
